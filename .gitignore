@@ -1,0 +1,9 @@
+# .NET build outputs
+**/bin/
+**/obj/
+
+# IDE and local user settings
+.vs/
+.idea/
+*.user
+*.suo

@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Wolai.AppHost/Wolai.AppHost.csproj" />
+    <Project Path="src/Wolai.ServiceDefaults/Wolai.ServiceDefaults.csproj" />
+    <Project Path="src/Wolai.Web/Wolai.Web.csproj" />
+  </Folder>
+</Solution>
