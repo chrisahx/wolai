@@ -4,4 +4,7 @@
     <Project Path="src/Wolai.ServiceDefaults/Wolai.ServiceDefaults.csproj" />
     <Project Path="src/Wolai.Web/Wolai.Web.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Wolai.Web.Tests/Wolai.Web.Tests.csproj" />
+  </Folder>
 </Solution>

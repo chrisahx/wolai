@@ -1,7 +1,141 @@
-﻿@page "/"
+@page "/"
+@using System.ComponentModel.DataAnnotations
+@using System.Net
+@using Wolai.Web.Services
+@inject IUnifiWakeService UnifiWake
+@inject ILogger<Home> Logger
+@inject LlmHealthService LlmHealth
+@implements IAsyncDisposable
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Wake-on-LAN</PageTitle>
 
-<h1>Hello, world!</h1>
+<h1>Wake-on-LAN</h1>
+<p role="status" aria-live="polite">
+    <span class="health-dot @(_llmHealthy ? "healthy" : "unhealthy")" aria-hidden="true"></span>
+    LLM server: @(_healthChecked ? (_llmHealthy ? "Healthy" : "Not healthy") : "Checking…")
+    <small>(checks every 10 seconds)</small>
+</p>
+<p>Enter your local UniFi credentials and the device's Ethernet MAC address.</p>
+<p>Credentials are kept in memory for this session only, not saved to disk.</p>
 
-Welcome to your new app.
+<EditForm Model="_model" OnValidSubmit="WakeAsync" FormName="wake">
+    <DataAnnotationsValidator />
+    <fieldset disabled="@_isWaking">
+        <div class="field">
+            <label for="username">Username</label>
+            <InputText id="username" @bind-Value="_model.Username" autocomplete="username" />
+            <ValidationMessage For="() => _model.Username" />
+        </div>
+        <div class="field">
+            <label for="password">Password</label>
+            <InputText id="password" type="password" @bind-Value="_model.Password" autocomplete="off" />
+            <ValidationMessage For="() => _model.Password" />
+        </div>
+        <div class="field">
+            <label for="mac">MAC address</label>
+            <InputText id="mac" @bind-Value="_model.MacAddress" placeholder="AA:BB:CC:DD:EE:FF" spellcheck="false" />
+            <ValidationMessage For="() => _model.MacAddress" />
+        </div>
+        <button type="submit">@(_isWaking ? "Sending…" : "Wake")</button>
+    </fieldset>
+</EditForm>
+
+@if (_message is not null)
+{
+    <p role="status" class="@(_hasError ? "error" : "success")">@_message</p>
+}
+
+@code {
+    private readonly CancellationTokenSource _healthCancellation = new();
+    private Task? _healthPolling;
+    private bool _llmHealthy;
+    private bool _healthChecked;
+    private readonly WakeForm _model = new();
+    private bool _isWaking;
+    private bool _hasError;
+    private string? _message;
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Start only once the page is interactive, not during prerendering.
+        if (firstRender)
+            _healthPolling = PollHealthAsync(_healthCancellation.Token);
+        return Task.CompletedTask;
+    }
+
+    private async Task PollHealthAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        try
+        {
+            do
+            {
+                _llmHealthy = await LlmHealth.IsHealthyAsync(cancellationToken);
+                _healthChecked = true;
+                await InvokeAsync(StateHasChanged);
+            }
+            while (await timer.WaitForNextTickAsync(cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stop polling when the user leaves the page.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _healthCancellation.CancelAsync();
+        if (_healthPolling is not null)
+            await _healthPolling;
+        _healthCancellation.Dispose();
+    }
+
+    private async Task WakeAsync()
+    {
+        if (_isWaking)
+            return;
+
+        _isWaking = true;
+        _message = null;
+        _hasError = false;
+        try
+        {
+            await UnifiWake.WakeAsync(_model.MacAddress, _model.Username, _model.Password);
+            _message = "Wake request accepted by UniFi. This does not confirm the device is awake.";
+        }
+        catch (ArgumentException)
+        {
+            _hasError = true;
+            _message = "Enter a valid six-byte Ethernet MAC address and both credentials.";
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            _hasError = true;
+            _message = "UniFi rejected the request. Check your local username, password and account permissions.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "UniFi wake request failed.");
+            _hasError = true;
+            _message = "Could not send the wake request. Check the gateway configuration and connection, then try again.";
+        }
+        finally
+        {
+            _isWaking = false;
+        }
+    }
+
+    private sealed class WakeForm
+    {
+        [Required]
+        public string Username { get; set; } = "";
+
+        [Required]
+        public string Password { get; set; } = "";
+
+        [Required]
+        [RegularExpression(@"(?i)(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})",
+            ErrorMessage = "Enter a valid MAC address, for example AA:BB:CC:DD:EE:FF.")]
+        public string MacAddress { get; set; } = "";
+    }
+}

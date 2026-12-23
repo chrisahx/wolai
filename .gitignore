@@ -7,3 +7,6 @@
 .idea/
 *.user
 *.suo
+
+# Local Data Protection key ring (keep out of source control)
+**/.keys/

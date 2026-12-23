@@ -1,0 +1,52 @@
+form {
+    max-width: 28rem;
+}
+
+fieldset {
+    border: 0;
+    padding: 0;
+}
+
+.field {
+    margin-bottom: 1rem;
+}
+
+label {
+    display: block;
+    margin-bottom: .35rem;
+}
+
+.field ::deep input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: .6rem;
+}
+
+button {
+    padding: .6rem 1.5rem;
+    cursor: pointer;
+}
+
+.error {
+    color: #b32121;
+}
+
+.success {
+    color: #187438;
+}
+
+.health-dot {
+    display: inline-block;
+    width: .8rem;
+    height: .8rem;
+    margin-right: .4rem;
+    border-radius: 50%;
+}
+
+.health-dot.healthy {
+    background-color: #187438;
+}
+
+.health-dot.unhealthy {
+    background-color: #b32121;
+}
