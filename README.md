@@ -76,42 +76,71 @@ them in scripts or shell history.
 
 ### Use the service from Blazor
 
-The home page provides username, password and MAC address inputs and a **Wake**
-button. Credentials are held in memory only for the current Blazor circuit; they
-are not saved to disk or browser storage. Reloading the page starts a new session.
+- `/`: lists configured machines, each health check's status and last-check UTC
+  timestamp, and a **Wake** button. A background worker checks all machines
+  immediately on startup and every **10 seconds**, even when no page is open.
+  Results update live through Blazor Interactive Server's existing SignalR
+  connection; no extra SSE connection is needed. All dashboards share the same
+  checks. The next checks automatically detect when a woken machine becomes healthy.
+  New checks show a neutral **Not checked yet** indicator; previous results remain
+  visible while rechecking. Unexpected check failures show **Check error** rather
+  than claiming the target is down. Old results or database refresh failures are
+  marked **Stale**; refresh failures are retried automatically.
+- `/credentials`: creates or updates the single UniFi account. Username and
+  password are encrypted in the database. The saved password is never displayed;
+  leave the password field blank when updating to keep it.
+- `/machines`: lists machines and their checks. **Add machine** opens a form;
+  **Add health check** adds another check to that machine. Ping uses the target
+  IP; HTTP GET treats a 2xx response as healthy. Checks time out after five seconds,
+  do not follow redirects, and require valid HTTPS certificates. This page only
+  lists configuration; it does not run health checks.
 
-The web app registers `IUnifiWakeService` as a scoped service, isolating each
-Blazor circuit's credentials, cookies and CSRF token. It logs in on first use,
-and re-authenticates and retries once on HTTP `401` or `403`. Changing credentials
-clears the previous gateway session. Concurrent calls share a circuit-local lock.
-A persistent permissions or CSRF error is returned to the caller, not retried
-indefinitely. Sessions are not persisted across application restarts.
+### Background health monitoring
 
-Configure `Unifi:BaseUrl` and `Unifi:Site` in
-`src/Wolai.Web/appsettings.json`. Enter your local UniFi username and password
-in the form. The service requires HTTPS. Certificate validation is enabled by
-default. For the local self-signed gateway, `appsettings.Development.json` sets
-`Unifi:AllowUntrustedCertificate` to `true` (equivalent to curl `--insecure`),
-only for the UniFi HTTP client. This skips server identity verification; use it
-only on a trusted local network. In production, leave it `false` and configure
-a trusted gateway certificate.
+Configure `MachineHealth` in `src/Wolai.Web/appsettings.json`:
 
-Inject the service into a server-side Blazor component:
-
-```razor
-@using Wolai.Web.Services
-@inject IUnifiWakeService UnifiWake
-
-@code {
-    private Task WakeDeviceAsync(string macAddress, string username, string password) =>
-        UnifiWake.WakeAsync(macAddress, username, password);
+```json
+"MachineHealth": {
+  "IntervalSeconds": 10,
+  "MaxConcurrency": 8,
+  "StaleAfterSeconds": 30
 }
 ```
 
-The caller supplies the target MAC address. A completed call means the gateway
-accepted the request, not that the machine is confirmed awake. Authorize users
-before exposing this UI beyond a trusted network; the app currently adds no
-application-level authentication.
+Intervals and stale thresholds must be 1–86400 seconds, with the stale threshold
+at least the interval; concurrency must be 1–256. Polling cycles never overlap:
+when a cycle takes longer than its interval, missed ticks are skipped. Each check
+still has a five-second timeout. Configuration and credential availability are
+refreshed each cycle, including on already-open dashboards. Changed checks lose
+old results; deleted checks are removed. Live updates arrive as individual checks
+finish. A slow browser retains only the latest full snapshot instead of queuing
+all intermediate results. Leaving the dashboard unsubscribes without stopping
+background checks.
+
+Results are in memory only (no history or database migration), and reset when the
+app restarts. This is a **single-web-instance** design: each replica would run its
+own worker. Before scaling out, use one elected/dedicated worker with shared
+state and pub/sub. The dashboard's stale indicator is also refreshed locally, so
+it can age out old results even if the worker stops publishing.
+
+Dashboard wake requests use the saved gateway IP over HTTPS and the selected
+machine's MAC address. Each request owns its UniFi client and session cookies.
+The service re-authenticates and retries once on HTTP `401` or `403`.
+A completed call means the gateway accepted the request, not that the machine is
+confirmed awake.
+
+Configure `Unifi:Site` in `src/Wolai.Web/appsettings.json`. The dashboard uses
+the saved gateway, not `Unifi:BaseUrl` (which remains available for direct use of
+the low-level `IUnifiWakeService`). Certificate validation is enabled by default.
+For the local self-signed gateway, `appsettings.Development.json` sets
+`Unifi:AllowUntrustedCertificate` to `true` (equivalent to curl `--insecure`),
+only for the UniFi HTTP client. This skips server identity verification; use it
+only on a trusted local network. In production, leave it `false` and configure a
+trusted gateway certificate.
+
+The app currently adds no application-level authentication. Keep these pages
+private: anyone with access can change credentials, configure network targets,
+and send wake requests.
 
 ## Database models
 
@@ -139,8 +168,17 @@ this file-system configuration: restrict directory permissions to the app accoun
 and use protected storage in production. Never commit keys or log plaintext
 credentials.
 
-These are persistence models only: the existing WOL form, proxy configuration,
-and health polling are unchanged and do not yet read these tables.
+A unique constant column and database check constraint enforce a single UniFi
+credentials record, even for concurrent inserts. If an existing database already
+contains multiple credential records, keep only the intended record before
+applying the `SingleUnifiCredentials` migration. No credentials are deleted
+automatically. Proxy routing remains configuration-based and is unchanged.
+
+Run the page and service tests with:
+
+```sh
+dotnet test tests/Wolai.Web.Tests/Wolai.Web.Tests.csproj
+```
 
 ## Model aliases
 

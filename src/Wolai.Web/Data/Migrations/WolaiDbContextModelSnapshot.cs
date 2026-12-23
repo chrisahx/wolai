@@ -98,6 +98,12 @@ namespace Wolai.Web.Data.Migrations
                         .HasMaxLength(45)
                         .HasColumnType("character varying(45)");
 
+                    b.Property<bool>("IsSingleton")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasSentinel(false);
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -113,7 +119,13 @@ namespace Wolai.Web.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("UnifiCredentials");
+                    b.HasIndex("IsSingleton")
+                        .IsUnique();
+
+                    b.ToTable("UnifiCredentials", t =>
+                        {
+                            t.HasCheckConstraint("CK_UnifiCredentials_Singleton", "\"IsSingleton\" = TRUE");
+                        });
                 });
 
             modelBuilder.Entity("Wolai.Web.Data.Models.HealthCheck", b =>

@@ -1,141 +1,193 @@
 @page "/"
-@using System.ComponentModel.DataAnnotations
 @using System.Net
+@using Microsoft.Extensions.Options
 @using Wolai.Web.Services
-@inject IUnifiWakeService UnifiWake
-@inject ILogger<Home> Logger
-@inject LlmHealthService LlmHealth
+@inject MachineWakeService MachineWake
+@inject MachineHealthState HealthState
+@inject IOptions<MachineHealthOptions> HealthOptions
+@inject TimeProvider Clock
 @implements IAsyncDisposable
 
-<PageTitle>Wake-on-LAN</PageTitle>
+<PageTitle>Dashboard</PageTitle>
 
-<h1>Wake-on-LAN</h1>
-<p role="status" aria-live="polite">
-    <span class="health-dot @(_llmHealthy ? "healthy" : "unhealthy")" aria-hidden="true"></span>
-    LLM server: @(_healthChecked ? (_llmHealthy ? "Healthy" : "Not healthy") : "Checking…")
-    <small>(checks every 10 seconds)</small>
-</p>
-<p>Enter your local UniFi credentials and the device's Ethernet MAC address.</p>
-<p>Credentials are kept in memory for this session only, not saved to disk.</p>
+<h1>Machines</h1>
 
-<EditForm Model="_model" OnValidSubmit="WakeAsync" FormName="wake">
-    <DataAnnotationsValidator />
-    <fieldset disabled="@_isWaking">
-        <div class="field">
-            <label for="username">Username</label>
-            <InputText id="username" @bind-Value="_model.Username" autocomplete="username" />
-            <ValidationMessage For="() => _model.Username" />
-        </div>
-        <div class="field">
-            <label for="password">Password</label>
-            <InputText id="password" type="password" @bind-Value="_model.Password" autocomplete="off" />
-            <ValidationMessage For="() => _model.Password" />
-        </div>
-        <div class="field">
-            <label for="mac">MAC address</label>
-            <InputText id="mac" @bind-Value="_model.MacAddress" placeholder="AA:BB:CC:DD:EE:FF" spellcheck="false" />
-            <ValidationMessage For="() => _model.MacAddress" />
-        </div>
-        <button type="submit">@(_isWaking ? "Sending…" : "Wake")</button>
-    </fieldset>
-</EditForm>
-
-@if (_message is not null)
+@if (_snapshot.MonitoringError)
 {
-    <p role="status" class="@(_hasError ? "error" : "success")">@_message</p>
+    <p role="alert" class="error">Health monitoring could not refresh. Previous results may be stale; retrying automatically.</p>
+}
+
+@if (!_snapshot.HasConfiguration)
+{
+    <p>Loading machines…</p>
+}
+else
+{
+    @if (!_snapshot.HasCredentials)
+    {
+        <p><a href="/credentials">Configure UniFi credentials</a> to enable Wake-on-LAN.</p>
+    }
+
+    @if (_snapshot.Machines.Length == 0)
+    {
+        <p>No machines configured. <a href="/machines">Add a machine</a>.</p>
+    }
+
+    @foreach (var machine in _snapshot.Machines)
+    {
+        <section @key="machine.Id">
+            <h2>@machine.Name</h2>
+            <p>@machine.IpAddress · @machine.MacAddress</p>
+            @if (!string.IsNullOrWhiteSpace(machine.Description))
+            {
+                <p>@machine.Description</p>
+            }
+            @if (machine.HealthChecks.Length == 0)
+            {
+                <p>No health checks configured.</p>
+            }
+            else
+            {
+                <ul>
+                    @foreach (var check in machine.HealthChecks.OrderBy(x => x.Name))
+                    {
+                        var result = _snapshot.Results.GetValueOrDefault(check.Id);
+                        var stale = result is not null && (_snapshot.MonitoringError ||
+                            Clock.GetUtcNow() - result.CheckedAt > TimeSpan.FromSeconds(HealthOptions.Value.StaleAfterSeconds));
+                        <li @key="check.Id" role="status">
+                            <span class="health-dot @(stale ? "unknown" : StatusClass(result))" aria-hidden="true"></span>
+                            @check.Name (@check.Type, @check.Target):
+                            @(result is null ? "Not checked yet" : StatusText(result.Status))
+                            @if (result is not null)
+                            {
+                                <small> · Last checked <time datetime="@result.CheckedAt.ToString("O")">@result.CheckedAt.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</time>@(stale ? " · Stale" : "")</small>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            <button type="button" disabled="@(!_snapshot.HasCredentials || _wakingMachine is not null)"
+                    @onclick="() => WakeAsync(machine.Id)">
+                @(_wakingMachine == machine.Id ? "Sending…" : "Wake")
+            </button>
+            @if (_wakeMessages.TryGetValue(machine.Id, out var message))
+            {
+                <p role="status">@message</p>
+            }
+        </section>
+    }
 }
 
 @code {
-    private readonly CancellationTokenSource _healthCancellation = new();
-    private Task? _healthPolling;
-    private bool _llmHealthy;
-    private bool _healthChecked;
-    private readonly WakeForm _model = new();
-    private bool _isWaking;
-    private bool _hasError;
-    private string? _message;
+    private readonly CancellationTokenSource _cancellation = new();
+    private readonly Dictionary<Guid, string> _wakeMessages = new();
+    private MachineHealthSnapshot _snapshot = new(false, false, false, [],
+        System.Collections.Immutable.ImmutableDictionary<Guid, MachineHealthResult>.Empty);
+    private MachineHealthState.Subscription? _subscription;
+    private Task? _watchTask;
+    private Task? _ageTask;
+    private bool _disposed;
+    private Guid? _wakingMachine;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
-        // Start only once the page is interactive, not during prerendering.
+        // Subscribe only after interactive rendering; never start checks from a browser circuit.
         if (firstRender)
-            _healthPolling = PollHealthAsync(_healthCancellation.Token);
+        {
+            _subscription = HealthState.Subscribe();
+            _watchTask = WatchAsync(_subscription, _cancellation.Token);
+            _ageTask = RefreshAgeAsync(_cancellation.Token);
+        }
         return Task.CompletedTask;
     }
 
-    private async Task PollHealthAsync(CancellationToken cancellationToken)
+    private async Task WatchAsync(MachineHealthState.Subscription subscription, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         try
         {
-            do
+            await foreach (var snapshot in subscription.Reader.ReadAllAsync(token))
             {
-                _llmHealthy = await LlmHealth.IsHealthyAsync(cancellationToken);
-                _healthChecked = true;
-                await InvokeAsync(StateHasChanged);
+                await InvokeAsync(() =>
+                {
+                    if (_disposed) return;
+                    _snapshot = snapshot;
+                    StateHasChanged();
+                });
             }
-            while (await timer.WaitForNextTickAsync(cancellationToken));
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // Stop polling when the user leaves the page.
+        }
+    }
+
+    private async Task RefreshAgeAsync(CancellationToken token)
+    {
+        // Presentation only: stale indicators still update if the worker stops publishing.
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+                await InvokeAsync(() => { if (!_disposed) StateHasChanged(); });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+    }
+
+    private static string StatusClass(MachineHealthResult? result) => result?.Status switch
+    {
+        MachineHealthStatus.Healthy => "healthy",
+        MachineHealthStatus.Unhealthy => "unhealthy",
+        _ => "unknown"
+    };
+
+    private static string StatusText(MachineHealthStatus status) => status switch
+    {
+        MachineHealthStatus.Healthy => "Healthy",
+        MachineHealthStatus.Unhealthy => "Unhealthy",
+        MachineHealthStatus.Error => "Check error",
+        _ => "Not checked yet"
+    };
+
+    private async Task WakeAsync(Guid machineId)
+    {
+        if (_wakingMachine is not null || !_snapshot.HasCredentials)
+            return;
+
+        _wakingMachine = machineId;
+        _wakeMessages.Remove(machineId);
+        try
+        {
+            await MachineWake.WakeAsync(machineId, _cancellation.Token);
+            _wakeMessages[machineId] = "Wake request accepted by UniFi. This does not confirm the machine is awake.";
+        }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        {
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            _wakeMessages[machineId] = "UniFi rejected the request. Check the saved credentials and account permissions.";
+        }
+        catch (Exception)
+        {
+            // Do not log request details that could contain credential data.
+            _wakeMessages[machineId] = "Could not send the wake request. Check the saved gateway, credentials and connection.";
+        }
+        finally
+        {
+            _wakingMachine = null;
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _healthCancellation.CancelAsync();
-        if (_healthPolling is not null)
-            await _healthPolling;
-        _healthCancellation.Dispose();
-    }
-
-    private async Task WakeAsync()
-    {
-        if (_isWaking)
-            return;
-
-        _isWaking = true;
-        _message = null;
-        _hasError = false;
-        try
-        {
-            await UnifiWake.WakeAsync(_model.MacAddress, _model.Username, _model.Password);
-            _message = "Wake request accepted by UniFi. This does not confirm the device is awake.";
-        }
-        catch (ArgumentException)
-        {
-            _hasError = true;
-            _message = "Enter a valid six-byte Ethernet MAC address and both credentials.";
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            _hasError = true;
-            _message = "UniFi rejected the request. Check your local username, password and account permissions.";
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "UniFi wake request failed.");
-            _hasError = true;
-            _message = "Could not send the wake request. Check the gateway configuration and connection, then try again.";
-        }
-        finally
-        {
-            _isWaking = false;
-        }
-    }
-
-    private sealed class WakeForm
-    {
-        [Required]
-        public string Username { get; set; } = "";
-
-        [Required]
-        public string Password { get; set; } = "";
-
-        [Required]
-        [RegularExpression(@"(?i)(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})",
-            ErrorMessage = "Enter a valid MAC address, for example AA:BB:CC:DD:EE:FF.")]
-        public string MacAddress { get; set; } = "";
+        _disposed = true;
+        _subscription?.Dispose();
+        await _cancellation.CancelAsync();
+        if (_watchTask is not null)
+            await _watchTask;
+        if (_ageTask is not null)
+            await _ageTask;
+        _cancellation.Dispose();
     }
 }

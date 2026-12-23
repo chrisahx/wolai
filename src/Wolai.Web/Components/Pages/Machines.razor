@@ -1,0 +1,198 @@
+@page "/machines"
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.EntityFrameworkCore
+@using Wolai.Web.Data
+@using Wolai.Web.Data.Models
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Machines</PageTitle>
+
+<h1>Machines</h1>
+
+@if (_loading)
+{
+    <p>Loading machines…</p>
+}
+else if (!_loadFailed)
+{
+    @if (_machines.Count == 0)
+    {
+        <p>No machines configured.</p>
+    }
+    @foreach (var machine in _machines)
+    {
+        <section @key="machine.Id">
+            <h2>@machine.Name</h2>
+            <p>@machine.IpAddress · @machine.MacAddress</p>
+            @if (!string.IsNullOrWhiteSpace(machine.Description))
+            {
+                <p>@machine.Description</p>
+            }
+            @if (machine.HealthChecks.Count == 0)
+            {
+                <p>No health checks configured.</p>
+            }
+            else
+            {
+                <ul>
+                    @foreach (var check in machine.HealthChecks.OrderBy(x => x.Name))
+                    {
+                        <li>@check.Name — @check.Type: @check.Target</li>
+                    }
+                </ul>
+            }
+        </section>
+    }
+
+    @if (!_showForm)
+    {
+        <button type="button" @onclick="ShowForm">Add machine</button>
+    }
+    else
+    {
+        <h2>Add machine</h2>
+        <EditForm Model="_newMachine" OnValidSubmit="SaveAsync" FormName="machine" @key="_newMachine">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <fieldset disabled="@_saving">
+                <div class="field">
+                    <label for="machine-name">Name</label>
+                    <InputText id="machine-name" @bind-Value="_newMachine.Name" />
+                </div>
+                <div class="field">
+                    <label for="machine-description">Description</label>
+                    <InputTextArea id="machine-description" @bind-Value="_newMachine.Description" />
+                </div>
+                <div class="field">
+                    <label for="machine-ip">IP address</label>
+                    <InputText id="machine-ip" @bind-Value="_newMachine.IpAddress" />
+                </div>
+                <div class="field">
+                    <label for="machine-mac">MAC address</label>
+                    <InputText id="machine-mac" @bind-Value="_newMachine.MacAddress" />
+                </div>
+
+                <h3>Health checks</h3>
+                @foreach (var check in _newMachine.HealthChecks)
+                {
+                    <fieldset @key="check.Id">
+                        <legend>Health check</legend>
+                        <div class="field">
+                            <label for="@($"check-name-{check.Id}")">Name</label>
+                            <InputText id="@($"check-name-{check.Id}")" @bind-Value="check.Name" />
+                        </div>
+                        <div class="field">
+                            <label for="@($"check-type-{check.Id}")">Type</label>
+                            <InputSelect id="@($"check-type-{check.Id}")" @bind-Value="check.Type">
+                                <option value="@HealthCheckType.Ping">Ping</option>
+                                <option value="@HealthCheckType.Http">HTTP GET</option>
+                            </InputSelect>
+                        </div>
+                        <div class="field">
+                            <label for="@($"check-target-{check.Id}")">@(check.Type == HealthCheckType.Ping ? "IP address" : "HTTP/HTTPS URL")</label>
+                            <InputText id="@($"check-target-{check.Id}")" @bind-Value="check.Target" />
+                        </div>
+                        <button type="button" @onclick="() => _newMachine.HealthChecks.Remove(check)">Remove health check</button>
+                    </fieldset>
+                }
+                <button type="button" @onclick="AddHealthCheck">Add health check</button>
+                <button type="submit">@(_saving ? "Saving…" : "Save machine")</button>
+                <button type="button" @onclick="Cancel">Cancel</button>
+            </fieldset>
+        </EditForm>
+    }
+}
+
+@if (_message is not null)
+{
+    <p role="@(_hasError ? "alert" : "status")">@_message</p>
+}
+
+@code {
+    private List<Machine> _machines = [];
+    private Machine _newMachine = new();
+    private bool _loading = true;
+    private bool _loadFailed;
+    private bool _showForm;
+    private bool _saving;
+    private bool _hasError;
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
+            _machines = await db.Machines.AsNoTracking().Include(x => x.HealthChecks)
+                .OrderBy(x => x.Name).ToListAsync();
+        }
+        catch (Exception)
+        {
+            _loadFailed = true;
+            _hasError = true;
+            _message = "Could not load machines. Please reload the page.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ShowForm()
+    {
+        _newMachine = new Machine();
+        AddHealthCheck();
+        _showForm = true;
+        _message = null;
+    }
+
+    private void AddHealthCheck() => _newMachine.HealthChecks.Add(new HealthCheck());
+
+    private void Cancel()
+    {
+        _showForm = false;
+        _message = null;
+        _newMachine = new Machine();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving)
+            return;
+        _saving = true;
+        _hasError = false;
+        _message = null;
+        try
+        {
+            // DataAnnotationsValidator validates the machine. Explicitly validate
+            // each child too, since collection validation is not recursive.
+            foreach (var check in _newMachine.HealthChecks)
+                Validator.ValidateObject(check, new ValidationContext(check), validateAllProperties: true);
+
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
+            db.Machines.Add(_newMachine);
+            await db.SaveChangesAsync();
+            _machines.Add(_newMachine);
+            _machines = _machines.OrderBy(x => x.Name).ToList();
+            _newMachine = new Machine();
+            _showForm = false;
+            _message = "Machine saved.";
+        }
+        catch (ValidationException ex)
+        {
+            _hasError = true;
+            _message = $"Check the health check fields: {ex.Message}";
+        }
+        catch (Exception)
+        {
+            _hasError = true;
+            _message = "Could not save the machine. Please try again.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

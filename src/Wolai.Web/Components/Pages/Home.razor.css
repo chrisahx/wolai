@@ -50,3 +50,11 @@ button {
 .health-dot.unhealthy {
     background-color: #b32121;
 }
+
+.health-dot.unknown {
+    background-color: #777;
+}
+
+small {
+    color: #666;
+}

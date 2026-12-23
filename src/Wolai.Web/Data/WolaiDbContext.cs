@@ -21,6 +21,11 @@ public class WolaiDbContext(
 
         modelBuilder.Entity<UnifiCredentials>(entity =>
         {
+            // A constant, unique value enforces one record, including concurrent inserts.
+            entity.Property<bool>("IsSingleton").HasDefaultValue(true).HasSentinel(false);
+            entity.HasIndex("IsSingleton").IsUnique();
+            entity.ToTable(table => table.HasCheckConstraint(
+                "CK_UnifiCredentials_Singleton", "\"IsSingleton\" = TRUE"));
             entity.Property(x => x.Username).HasConversion(new ValueConverter<string, string>(
                 value => usernameProtector.Protect(value),
                 value => usernameProtector.Unprotect(value)));

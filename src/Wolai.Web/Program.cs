@@ -20,6 +20,16 @@ builder.Services.AddReverseProxy()
 // Add services to the container.
 builder.Services.Configure<UnifiOptions>(builder.Configuration.GetSection("Unifi"));
 builder.Services.AddScoped<IUnifiWakeService, UnifiWakeService>();
+builder.Services.AddScoped<MachineWakeService>();
+builder.Services.AddOptions<MachineHealthOptions>()
+    .BindConfiguration("MachineHealth")
+    .ValidateDataAnnotations()
+    .Validate(options => options.StaleAfterSeconds >= options.IntervalSeconds,
+        "MachineHealth:StaleAfterSeconds must be at least IntervalSeconds.")
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<MachineHealthState>();
+builder.Services.AddHostedService<MachineHealthWorker>();
 #pragma warning disable EXTEXP0001 // Opt this polling client out of Aspire's default retries.
 builder.Services.AddHttpClient<LlmHealthService>(client =>
 {
@@ -27,6 +37,15 @@ builder.Services.AddHttpClient<LlmHealthService>(client =>
         "ReverseProxy:Clusters:llm:Destinations:backend:Address"]
         ?? "http://172.16.3.100:8080/");
     client.Timeout = TimeSpan.FromSeconds(5);
+}).RemoveAllResilienceHandlers();
+// The background worker shares these checks across all dashboards, without retries or redirects.
+builder.Services.AddHttpClient<MachineHealthService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseCookies = false
 }).RemoveAllResilienceHandlers();
 #pragma warning restore EXTEXP0001
 builder.Services.AddRazorComponents()

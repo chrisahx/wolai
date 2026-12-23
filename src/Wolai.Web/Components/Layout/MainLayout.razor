@@ -1,5 +1,13 @@
 ﻿@inherits LayoutComponentBase
 
+<nav aria-label="Main navigation">
+    <NavLink href="/" Match="NavLinkMatch.All">Dashboard</NavLink>
+    <span> · </span>
+    <NavLink href="/credentials">Credentials</NavLink>
+    <span> · </span>
+    <NavLink href="/machines">Machines</NavLink>
+</nav>
+
 @Body
 
 <div id="blazor-error-ui" data-nosnippet>
