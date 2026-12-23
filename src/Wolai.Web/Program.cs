@@ -4,6 +4,7 @@ using Wolai.Web.Components;
 using Wolai.Web.Data;
 using Wolai.Web.Proxy;
 using Wolai.Web.Services;
+using Yarp.ReverseProxy.Configuration;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -14,8 +15,9 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(
         builder.Configuration["DataProtection:KeyRingPath"]
         ?? Path.Combine(builder.Environment.ContentRootPath, ".keys")));
-builder.Services.AddReverseProxy()
-    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
+builder.Services.AddSingleton<ProxyConfiguration>();
+builder.Services.AddSingleton<IProxyConfigProvider>(services => services.GetRequiredService<ProxyConfiguration>());
+builder.Services.AddReverseProxy();
 
 // Add services to the container.
 builder.Services.Configure<UnifiOptions>(builder.Configuration.GetSection("Unifi"));
@@ -31,13 +33,6 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<MachineHealthState>();
 builder.Services.AddHostedService<MachineHealthWorker>();
 #pragma warning disable EXTEXP0001 // Opt this polling client out of Aspire's default retries.
-builder.Services.AddHttpClient<LlmHealthService>(client =>
-{
-    client.BaseAddress = new Uri(builder.Configuration[
-        "ReverseProxy:Clusters:llm:Destinations:backend:Address"]
-        ?? "http://172.16.3.100:8080/");
-    client.Timeout = TimeSpan.FromSeconds(5);
-}).RemoveAllResilienceHandlers();
 // The background worker shares these checks across all dashboards, without retries or redirects.
 builder.Services.AddHttpClient<MachineHealthService>(client =>
 {
@@ -58,6 +53,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     var dbContext = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
     await dbContext.Database.MigrateAsync();
 }
+await app.Services.GetRequiredService<ProxyConfiguration>().RefreshAsync();
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
@@ -76,10 +72,9 @@ app.UseAntiforgery();
 
 app.MapReverseProxy(proxyPipeline =>
 {
-    proxyPipeline.UseMiddleware<ModelAliasMiddleware>();
-    proxyPipeline.UseSessionAffinity();
+    proxyPipeline.UseMiddleware<ModelRoutingMiddleware>();
     proxyPipeline.UseLoadBalancing();
-    proxyPipeline.UsePassiveHealthChecks();
+    proxyPipeline.UseMiddleware<BackendModelMiddleware>();
 });
 app.MapDefaultEndpoints();
 app.MapStaticAssets();

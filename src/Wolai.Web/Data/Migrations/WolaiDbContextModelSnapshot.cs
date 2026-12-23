@@ -83,6 +83,35 @@ namespace Wolai.Web.Data.Migrations
                     b.ToTable("Machines");
                 });
 
+            modelBuilder.Entity("Wolai.Web.Data.Models.Model", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MachineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MachineId");
+
+                    b.ToTable("Models");
+                });
+
             modelBuilder.Entity("Wolai.Web.Data.Models.UnifiCredentials", b =>
                 {
                     b.Property<Guid>("Id")
@@ -101,8 +130,7 @@ namespace Wolai.Web.Data.Migrations
                     b.Property<bool>("IsSingleton")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasSentinel(false);
+                        .HasDefaultValue(true);
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -128,6 +156,43 @@ namespace Wolai.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Wolai.Web.Data.Models.VirtualModel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("VirtualModels");
+                });
+
+            modelBuilder.Entity("Wolai.Web.Data.Models.VirtualModelTarget", b =>
+                {
+                    b.Property<Guid>("VirtualModelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ModelId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("VirtualModelId", "ModelId");
+
+                    b.HasIndex("ModelId");
+
+                    b.ToTable("VirtualModelTarget");
+                });
+
             modelBuilder.Entity("Wolai.Web.Data.Models.HealthCheck", b =>
                 {
                     b.HasOne("Wolai.Web.Data.Models.Machine", "Machine")
@@ -139,9 +204,46 @@ namespace Wolai.Web.Data.Migrations
                     b.Navigation("Machine");
                 });
 
+            modelBuilder.Entity("Wolai.Web.Data.Models.Model", b =>
+                {
+                    b.HasOne("Wolai.Web.Data.Models.Machine", "Machine")
+                        .WithMany("Models")
+                        .HasForeignKey("MachineId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Machine");
+                });
+
+            modelBuilder.Entity("Wolai.Web.Data.Models.VirtualModelTarget", b =>
+                {
+                    b.HasOne("Wolai.Web.Data.Models.Model", "Model")
+                        .WithMany()
+                        .HasForeignKey("ModelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Wolai.Web.Data.Models.VirtualModel", "VirtualModel")
+                        .WithMany("Targets")
+                        .HasForeignKey("VirtualModelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Model");
+
+                    b.Navigation("VirtualModel");
+                });
+
             modelBuilder.Entity("Wolai.Web.Data.Models.Machine", b =>
                 {
                     b.Navigation("HealthChecks");
+
+                    b.Navigation("Models");
+                });
+
+            modelBuilder.Entity("Wolai.Web.Data.Models.VirtualModel", b =>
+                {
+                    b.Navigation("Targets");
                 });
 #pragma warning restore 612, 618
         }

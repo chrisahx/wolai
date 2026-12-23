@@ -20,6 +20,8 @@ public sealed class Machine : IValidatableObject
     [Required, MaxLength(17)]
     public string MacAddress { get; set; } = "";
 
+    public ICollection<Model> Models { get; set; } = new List<Model>();
+
     public ICollection<HealthCheck> HealthChecks { get; set; } = new List<HealthCheck>();
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

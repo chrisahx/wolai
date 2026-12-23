@@ -12,6 +12,8 @@ public class WolaiDbContext(
 {
     public DbSet<UnifiCredentials> UnifiCredentials => Set<UnifiCredentials>();
     public DbSet<Machine> Machines => Set<Machine>();
+    public DbSet<Model> Models => Set<Model>();
+    public DbSet<VirtualModel> VirtualModels => Set<VirtualModel>();
     public DbSet<HealthCheck> HealthChecks => Set<HealthCheck>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -32,6 +34,29 @@ public class WolaiDbContext(
             entity.Property(x => x.Password).HasConversion(new ValueConverter<string, string>(
                 value => passwordProtector.Protect(value),
                 value => passwordProtector.Unprotect(value)));
+        });
+
+        modelBuilder.Entity<Model>(entity =>
+        {
+            entity.HasOne(x => x.Machine)
+                .WithMany(x => x.Models)
+                .HasForeignKey(x => x.MachineId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<VirtualModel>(entity =>
+        {
+            entity.HasIndex(x => x.Name).IsUnique();
+            entity.HasMany(x => x.Targets).WithOne(x => x.VirtualModel)
+                .HasForeignKey(x => x.VirtualModelId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<VirtualModelTarget>(entity =>
+        {
+            entity.HasKey(x => new { x.VirtualModelId, x.ModelId });
+            // A routed backend cannot be deleted until its proxy mappings are removed.
+            entity.HasOne(x => x.Model).WithMany().HasForeignKey(x => x.ModelId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<HealthCheck>(entity =>

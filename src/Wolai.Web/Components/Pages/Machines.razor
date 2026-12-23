@@ -3,6 +3,7 @@
 @using Microsoft.EntityFrameworkCore
 @using Wolai.Web.Data
 @using Wolai.Web.Data.Models
+@using Wolai.Web.Proxy
 @inject IServiceScopeFactory ScopeFactory
 
 <PageTitle>Machines</PageTitle>
@@ -23,11 +24,27 @@ else if (!_loadFailed)
     {
         <section @key="machine.Id">
             <h2>@machine.Name</h2>
+            <button type="button" disabled="@_showForm" @onclick="() => EditMachine(machine)">Edit machine</button>
             <p>@machine.IpAddress · @machine.MacAddress</p>
             @if (!string.IsNullOrWhiteSpace(machine.Description))
             {
                 <p>@machine.Description</p>
             }
+            <h3>Models</h3>
+            @if (machine.Models.Count == 0)
+            {
+                <p>No models configured.</p>
+            }
+            else
+            {
+                <ul>
+                    @foreach (var model in machine.Models.OrderBy(x => x.Name))
+                    {
+                        <li>@model.Name — @model.Provider · Port @model.Port</li>
+                    }
+                </ul>
+            }
+            <h3>Health checks</h3>
             @if (machine.HealthChecks.Count == 0)
             {
                 <p>No health checks configured.</p>
@@ -50,7 +67,7 @@ else if (!_loadFailed)
     }
     else
     {
-        <h2>Add machine</h2>
+        <h2>@(_editing ? "Edit machine" : "Add machine")</h2>
         <EditForm Model="_newMachine" OnValidSubmit="SaveAsync" FormName="machine" @key="_newMachine">
             <DataAnnotationsValidator />
             <ValidationSummary />
@@ -71,6 +88,28 @@ else if (!_loadFailed)
                     <label for="machine-mac">MAC address</label>
                     <InputText id="machine-mac" @bind-Value="_newMachine.MacAddress" />
                 </div>
+
+                <h3>Models</h3>
+                @foreach (var model in _newMachine.Models)
+                {
+                    <fieldset @key="model.Id">
+                        <legend>Model</legend>
+                        <div class="field">
+                            <label for="@($"model-provider-{model.Id}")">Provider</label>
+                            <InputText id="@($"model-provider-{model.Id}")" @bind-Value="model.Provider" />
+                        </div>
+                        <div class="field">
+                            <label for="@($"model-name-{model.Id}")">Name</label>
+                            <InputText id="@($"model-name-{model.Id}")" @bind-Value="model.Name" />
+                        </div>
+                        <div class="field">
+                            <label for="@($"model-port-{model.Id}")">Port</label>
+                            <InputNumber id="@($"model-port-{model.Id}")" @bind-Value="model.Port" min="1" max="65535" />
+                        </div>
+                        <button type="button" @onclick="() => _newMachine.Models.Remove(model)">Remove model</button>
+                    </fieldset>
+                }
+                <button type="button" @onclick="AddModel">Add model</button>
 
                 <h3>Health checks</h3>
                 @foreach (var check in _newMachine.HealthChecks)
@@ -114,6 +153,7 @@ else if (!_loadFailed)
     private bool _loading = true;
     private bool _loadFailed;
     private bool _showForm;
+    private bool _editing;
     private bool _saving;
     private bool _hasError;
     private string? _message;
@@ -124,7 +164,8 @@ else if (!_loadFailed)
         {
             await using var scope = ScopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
-            _machines = await db.Machines.AsNoTracking().Include(x => x.HealthChecks)
+            _machines = await db.Machines.AsNoTracking()
+                .Include(x => x.HealthChecks).Include(x => x.Models).AsSplitQuery()
                 .OrderBy(x => x.Name).ToListAsync();
         }
         catch (Exception)
@@ -141,19 +182,79 @@ else if (!_loadFailed)
 
     private void ShowForm()
     {
+        _editing = false;
         _newMachine = new Machine();
         AddHealthCheck();
         _showForm = true;
         _message = null;
     }
 
+    private void EditMachine(Machine machine)
+    {
+        // Edit a detached copy so Cancel leaves the displayed machine untouched.
+        _newMachine = new Machine
+        {
+            Id = machine.Id,
+            Name = machine.Name,
+            Description = machine.Description,
+            IpAddress = machine.IpAddress,
+            MacAddress = machine.MacAddress,
+            Models = machine.Models.Select(model => new Model
+            {
+                Id = model.Id,
+                MachineId = machine.Id,
+                Provider = model.Provider,
+                Name = model.Name,
+                Port = model.Port
+            }).ToList(),
+            HealthChecks = machine.HealthChecks.Select(check => new HealthCheck
+            {
+                Id = check.Id,
+                MachineId = machine.Id,
+                Name = check.Name,
+                Type = check.Type,
+                Target = check.Target
+            }).ToList()
+        };
+        _editing = true;
+        _showForm = true;
+        _hasError = false;
+        _message = null;
+    }
+
+    private void AddModel() => _newMachine.Models.Add(new Model());
+
     private void AddHealthCheck() => _newMachine.HealthChecks.Add(new HealthCheck());
 
     private void Cancel()
     {
         _showForm = false;
+        _editing = false;
         _message = null;
         _newMachine = new Machine();
+    }
+
+    private static void SyncChildren<T>(WolaiDbContext db, ICollection<T> existing,
+        ICollection<T> edited, Func<T, Guid> getId) where T : class
+    {
+        var editedIds = edited.Select(getId).ToHashSet();
+        foreach (var child in existing.Where(child => !editedIds.Contains(getId(child))).ToList())
+        {
+            existing.Remove(child);
+            db.Remove(child);
+        }
+
+        var existingById = existing.ToDictionary(getId);
+        foreach (var child in edited)
+        {
+            if (existingById.TryGetValue(getId(child), out var tracked))
+                db.Entry(tracked).CurrentValues.SetValues(child);
+            else
+            {
+                existing.Add(child);
+                db.Entry(child).State = EntityState.Added;
+            }
+        }
     }
 
     private async Task SaveAsync()
@@ -167,23 +268,55 @@ else if (!_loadFailed)
         {
             // DataAnnotationsValidator validates the machine. Explicitly validate
             // each child too, since collection validation is not recursive.
+            foreach (var model in _newMachine.Models)
+                Validator.ValidateObject(model, new ValidationContext(model), validateAllProperties: true);
+
             foreach (var check in _newMachine.HealthChecks)
                 Validator.ValidateObject(check, new ValidationContext(check), validateAllProperties: true);
 
             await using var scope = ScopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
-            db.Machines.Add(_newMachine);
+            if (_editing)
+            {
+                var existing = await db.Machines
+                    .Include(x => x.Models).Include(x => x.HealthChecks).AsSplitQuery()
+                    .SingleOrDefaultAsync(x => x.Id == _newMachine.Id);
+                if (existing is null)
+                {
+                    _hasError = true;
+                    _message = "This machine no longer exists. Reload the page before editing.";
+                    return;
+                }
+
+                db.Entry(existing).CurrentValues.SetValues(_newMachine);
+                SyncChildren(db, existing.Models, _newMachine.Models, model => model.Id);
+                SyncChildren(db, existing.HealthChecks, _newMachine.HealthChecks, check => check.Id);
+            }
+            else
+            {
+                db.Machines.Add(_newMachine);
+            }
+
             await db.SaveChangesAsync();
+            if (scope.ServiceProvider.GetService<ProxyConfiguration>() is { } proxy)
+                await proxy.RefreshAsync();
+            _machines.RemoveAll(machine => machine.Id == _newMachine.Id);
             _machines.Add(_newMachine);
             _machines = _machines.OrderBy(x => x.Name).ToList();
             _newMachine = new Machine();
             _showForm = false;
+            _editing = false;
             _message = "Machine saved.";
         }
         catch (ValidationException ex)
         {
             _hasError = true;
-            _message = $"Check the health check fields: {ex.Message}";
+            _message = $"Check the model and health check fields: {ex.Message}";
+        }
+        catch (DbUpdateException)
+        {
+            _hasError = true;
+            _message = "Could not save the machine. Remove proxy mappings on /proxy before deleting a referenced model.";
         }
         catch (Exception)
         {

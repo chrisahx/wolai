@@ -89,7 +89,12 @@ them in scripts or shell history.
 - `/credentials`: creates or updates the single UniFi account. Username and
   password are encrypted in the database. The saved password is never displayed;
   leave the password field blank when updating to keep it.
-- `/machines`: lists machines and their checks. **Add machine** opens a form;
+- `/machines`: lists machines, their hosted models, and their checks. **Add machine**
+  opens a form; **Add model** adds Provider, Name, and Port fields (1–65535).
+  A machine can have multiple models, including models sharing a port.
+  **Edit machine** opens the same form with its current details; models and health
+  checks can be added, changed, or removed. **Save machine** persists the changes;
+  **Cancel** discards them.
   **Add health check** adds another check to that machine. Ping uses the target
   IP; HTTP GET treats a 2xx response as healthy. Checks time out after five seconds,
   do not follow redirects, and require valid HTTPS certificates. This page only
@@ -148,7 +153,12 @@ EF Core stores these models in PostgreSQL through `WolaiDbContext`:
 
 - `UnifiCredentials`: name, optional description, encrypted username/password,
   and gateway IP. Independent of machines.
-- `Machine`: name, optional description, IP, MAC, and a collection of health checks.
+- `Machine`: name, optional description, IP, MAC, and collections of models and health checks.
+- `Model`: machine ID, required provider and name (up to 200 characters each),
+  and port (1–65535). Deleting a machine also deletes its models, unless a model
+  is referenced by a virtual model; remove its proxy mappings first.
+- `VirtualModel`: unique, case-sensitive public model name, enabled status, and
+  one or more targets referencing existing machine models. Managed on `/proxy`.
 - `HealthCheck`: machine ID, name, type (`Ping` or `Http`), and target.
   Ping targets are IP addresses; HTTP targets are full HTTP/HTTPS URLs including
   any port and path. Deleting a machine also deletes its health checks.
@@ -172,7 +182,7 @@ A unique constant column and database check constraint enforce a single UniFi
 credentials record, even for concurrent inserts. If an existing database already
 contains multiple credential records, keep only the intended record before
 applying the `SingleUnifiCredentials` migration. No credentials are deleted
-automatically. Proxy routing remains configuration-based and is unchanged.
+automatically. Proxy routing is stored in the database and managed on `/proxy`.
 
 Run the page and service tests with:
 
@@ -180,30 +190,62 @@ Run the page and service tests with:
 dotnet test tests/Wolai.Web.Tests/Wolai.Web.Tests.csproj
 ```
 
-## Model aliases
+## Configure the LLM proxy
 
-Configure gateway model names in `src/Wolai.Web/appsettings.json`:
+All proxy mappings are configured through the Blazor **Proxy** page (`/proxy`)
+and persisted in PostgreSQL. There are no proxy settings in `appsettings.json`.
 
-```json
-"ModelAliases": {
-  "qwen4-local": "qwen4-35b-a3b-ud-q6_k_xl"
-}
-```
+1. On `/machines`, add your backend machines and their models. The model's Name
+   must be the exact identifier accepted by that backend; Port is its API port.
+2. On `/proxy`, select **Add virtual model**, enter a public name such as
+   `local-model`, and select one or more machine/model targets.
+3. Save, then configure your agent's OpenAI-compatible base URL as
+   `https://<wolai-host>/v1` and its model as `local-model`.
 
-Send `"model": "qwen4-local"` in a JSON POST request to `/v1/*`. The proxy
-rewrites the top-level model field before forwarding it. Alias matching is
-case-sensitive; unknown model IDs pass through unchanged. Authorization headers
-and the rest of the payload are preserved. Responses (including model names)
-and `/v1/models` listings remain unchanged from the backend. Compressed request
-bodies are passed through without alias rewriting.
+For example:
 
-## Try the LLM proxy
+| Virtual name | Machine | Backend model |
+| --- | --- | --- |
+| local-model | machine_1 | model_1 |
+| local-model | machine_2 | model_2 |
 
-The web app forwards `/v1/*` requests to an OpenAI-compatible backend using YARP.
-Set `ReverseProxy:Clusters:llm:Destinations:backend:Address` in
-`src/Wolai.Web/appsettings.json` to your backend's root URL (for example,
-`http://192.168.1.50:8000/`). Do not include `/v1`: the incoming path is preserved.
-The default is `http://localhost:8000/`.
+One target receives every request. Multiple targets use round-robin balancing.
+After selecting a target, the proxy replaces the top-level JSON `model` with that
+target's real model name. Select models with compatible capabilities; Wolai does
+not translate differences between their APIs.
+
+Use **Edit** to change the name or targets, or disable a virtual model. **Delete**
+removes the mapping after confirmation. Saves apply to subsequent requests without
+restarting; requests already in progress continue with their original configuration.
+Machine IP, model name, and port changes saved on `/machines` also refresh routing.
+This is a single-web-instance design; cross-instance configuration synchronization
+is not implemented.
+
+Backends must expose an OpenAI-compatible API over HTTP at the selected machine's
+IP and model's port. Incoming paths and queries are preserved, so backends must
+serve `/v1/*`. Backend credentials are not stored separately: the caller's
+Authorization header is forwarded unchanged.
+
+`GET /v1/models` lists enabled virtual names only. With no configuration it returns
+an empty list. JSON POST endpoints such as chat completions, completions, responses,
+and embeddings route using their top-level `model` field. Unknown or disabled model
+names return JSON `404` errors; malformed JSON or missing model fields return
+`400`. Compressed bodies, multipart APIs, and requests without a model field
+(other than the model catalog) are not supported. There is no implicit backend
+passthrough.
+
+Backend API errors and response bodies—including backend-reported model names—are
+preserved. SSE responses remain streamed, and client disconnects cancel forwarding.
+A missing target or a backend connection failure returns a clear JSON `503`.
+There are no automatic retries, health-based failover, or conversation affinity:
+an unavailable target can fail its turn even if another target is reachable.
+Machine dashboard health checks remain independent of proxy routing.
+
+**Migration from the old proxy:** recreate the old backend as a machine/model and
+each `ModelAliases` entry as a virtual model on `/proxy`. The old `ModelAliases` and
+`ReverseProxy` settings are no longer read; there is no automatic import.
+
+### Try it
 
 Run the existing Aspire AppHost (requires the .NET 10 SDK and a container runtime
 for PostgreSQL):
@@ -212,26 +254,21 @@ for PostgreSQL):
 dotnet run --project src/Wolai.AppHost
 ```
 
-Open the web endpoint shown in the Aspire dashboard. Using that URL as
-`PROXY_URL`, test a request (replace the model and key as needed):
+Startup applies the database migrations. Open the web endpoint shown in Aspire,
+configure your machines and virtual models, then test:
 
 ```sh
 export PROXY_URL="https://localhost:<web-port>"
 curl -N "$PROXY_URL/v1/chat/completions" \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_BACKEND_KEY' \
-  -d '{"model":"YOUR_MODEL","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
+  -d '{"model":"local-model","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
+
+curl "$PROXY_URL/v1/models"
 ```
 
 Trust the local HTTPS development certificate with `dotnet dev-certs https --trust`
-if needed.
+if needed. If the backend does not require a key, omit the Authorization header.
 
-YARP preserves the request path, query, body, and Authorization header, and forwards
-streaming responses without collecting the entire response first. The five-minute
-activity timeout allows for slow backend responses; it is an idle timeout, not a
-total generation limit. Backend API error responses pass through without being
-replaced by the web UI's error pages.
-
-This is a minimal connectivity test: the proxy adds no authentication or rate
-limits. Keep it private; any caller who can reach it can forward requests to your
-backend. If the backend does not require a key, omit the Authorization header.
+**Keep Wolai private.** The app adds no authentication or rate limits. Anyone who
+can access it can change proxy mappings and send requests to your backends.
