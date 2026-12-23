@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.NetworkInformation;
 using Wolai.Web.Data.Models;
 
@@ -7,7 +8,7 @@ namespace Wolai.Web.Services;
 
 public sealed class MachineHealthService(HttpClient client)
 {
-    public async Task<bool> IsHealthyAsync(HealthCheck check, CancellationToken cancellationToken = default)
+    public async Task<bool> IsHealthyAsync(HealthCheck check, CancellationToken cancellationToken = default, string? bearerToken = null)
     {
         Validator.ValidateObject(check, new ValidationContext(check), validateAllProperties: true);
 
@@ -23,7 +24,10 @@ public sealed class MachineHealthService(HttpClient client)
                 return reply.Status == IPStatus.Success;
             }
 
-            using var response = await client.GetAsync(check.Target,
+            using var request = new HttpRequestMessage(HttpMethod.Get, check.Target);
+            if (bearerToken is not null)
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+            using var response = await client.SendAsync(request,
                 HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             return response.IsSuccessStatusCode;
         }

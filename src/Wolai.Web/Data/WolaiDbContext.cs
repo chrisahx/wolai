@@ -13,6 +13,7 @@ public class WolaiDbContext(
     public DbSet<UnifiCredentials> UnifiCredentials => Set<UnifiCredentials>();
     public DbSet<Machine> Machines => Set<Machine>();
     public DbSet<Model> Models => Set<Model>();
+    public DbSet<InferenceProvider> InferenceProviders => Set<InferenceProvider>();
     public DbSet<VirtualModel> VirtualModels => Set<VirtualModel>();
     public DbSet<HealthCheck> HealthChecks => Set<HealthCheck>();
 
@@ -36,12 +37,21 @@ public class WolaiDbContext(
                 value => passwordProtector.Unprotect(value)));
         });
 
+        var tokenProtector = dataProtectionProvider.CreateProtector("Wolai.InferenceProvider.BearerToken.v1");
+        modelBuilder.Entity<InferenceProvider>(entity =>
+        {
+            entity.Ignore(x => x.BaseUri);
+            entity.HasOne(x => x.Machine).WithMany(x => x.Providers)
+                .HasForeignKey(x => x.MachineId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(x => x.AuthenticationType).HasConversion<string>().HasMaxLength(10);
+            entity.Property(x => x.BearerToken).HasConversion(new ValueConverter<string?, string?>(
+                value => tokenProtector.Protect(value!), value => tokenProtector.Unprotect(value!)));
+        });
+
         modelBuilder.Entity<Model>(entity =>
         {
-            entity.HasOne(x => x.Machine)
-                .WithMany(x => x.Models)
-                .HasForeignKey(x => x.MachineId)
-                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.InferenceProvider).WithMany(x => x.Models)
+                .HasForeignKey(x => x.InferenceProviderId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<VirtualModel>(entity =>
@@ -83,6 +93,25 @@ public class WolaiDbContext(
 
     private void ValidateEntities()
     {
+        foreach (var entry in ChangeTracker.Entries<VirtualModelTarget>()
+            .Where(x => x.State is EntityState.Added or EntityState.Modified && x.Entity.WakeOnRequest))
+        {
+            var target = entry.Entity;
+            var model = target.Model ?? Models.Include(x => x.InferenceProvider).Single(x => x.Id == target.ModelId);
+            if (string.IsNullOrWhiteSpace(model.InferenceProvider.HealthCheckPath))
+                throw new ValidationException("Wake on request requires a provider health-check path. Configure it on Machines first.");
+        }
+        foreach (var entry in ChangeTracker.Entries<InferenceProvider>()
+            .Where(x => x.State == EntityState.Modified && string.IsNullOrWhiteSpace(x.Entity.HealthCheckPath)))
+        {
+            if (Set<VirtualModelTarget>().Any(x => x.WakeOnRequest && x.Model.InferenceProviderId == entry.Entity.Id))
+                throw new ValidationException("Disable wake on request on this provider's proxy targets before removing its health-check path.");
+        }
+
+        foreach (var provider in ChangeTracker.Entries<InferenceProvider>()
+            .Where(x => x.State is EntityState.Added or EntityState.Modified))
+            provider.Entity.Revision = Guid.NewGuid();
+
         foreach (var entry in ChangeTracker.Entries()
             .Where(entry => entry.State is EntityState.Added or EntityState.Modified))
         {

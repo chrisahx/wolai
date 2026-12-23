@@ -48,8 +48,11 @@ else
             }
             else
             {
+                @foreach (var group in machine.HealthChecks.GroupBy(c => c.ProviderId is not null))
+                {
+                <h3>@(group.Key ? "Provider health checks" : "Machine health checks")</h3>
                 <ul>
-                    @foreach (var check in machine.HealthChecks.OrderBy(x => x.Name))
+                    @foreach (var check in group.OrderBy(x => x.Name))
                     {
                         var result = _snapshot.Results.GetValueOrDefault(check.Id);
                         var stale = result is not null && (_snapshot.MonitoringError ||
@@ -65,6 +68,7 @@ else
                         </li>
                     }
                 </ul>
+                }
             }
             <button type="button" disabled="@(!_snapshot.HasCredentials || _wakingMachine is not null)"
                     @onclick="() => WakeAsync(machine.Id)">

@@ -1,6 +1,13 @@
 # wolai
 wake on lan + llm proxy + and both combined
 
+## Architecture
+
+![Wolai architecture: clients send LLM requests through Caddy to the LLM proxy, which wakes backend machines using Wake-on-LAN.](docs/images/wolai-architecture.png)
+
+The diagram illustrates the intended architecture; the power-off agents shown are
+not currently implemented.
+
 ## Wake a device through UniFi
 
 The following flow was tested on a UniFi Cloud Gateway Fiber: authenticate with
@@ -89,16 +96,27 @@ them in scripts or shell history.
 - `/credentials`: creates or updates the single UniFi account. Username and
   password are encrypted in the database. The saved password is never displayed;
   leave the password field blank when updating to keep it.
-- `/machines`: lists machines, their hosted models, and their checks. **Add machine**
-  opens a form; **Add model** adds Provider, Name, and Port fields (1–65535).
-  A machine can have multiple models, including models sharing a port.
-  **Edit machine** opens the same form with its current details; models and health
-  checks can be added, changed, or removed. **Save machine** persists the changes;
-  **Cancel** discards them.
-  **Add health check** adds another check to that machine. Ping uses the target
-  IP; HTTP GET treats a 2xx response as healthy. Checks time out after five seconds,
-  do not follow redirects, and require valid HTTPS certificates. This page only
-  lists configuration; it does not run health checks.
+- `/machines`: manages **machine → provider instances → models**. Add a provider
+  with a friendly name, free-text software type (e.g. `llama.cpp` or `Strata`),
+  HTTP/HTTPS scheme, and port (1–65535). Add one or more backend model identifiers
+  within each provider. A provider represents one running endpoint, not a software
+  brand: two single-model llama.cpp processes on different ports are two providers;
+  a multi-model server endpoint is one provider with several models. Listing a
+  model does not load it or guarantee it is currently ready.
+  Provider authentication supports **None** or **Bearer**. Saved tokens are encrypted
+  and never displayed. Leave the masked token input blank to keep an existing token,
+  enter a new value to replace it, or select None to remove authentication. Enter
+  the token alone, without the `Bearer` prefix. Prefer HTTPS: encryption in the
+  database does not protect tokens sent over HTTP.
+  An optional provider health-check path (e.g. `/health`) is resolved against its
+  configured endpoint. Choose whether it uses provider authentication. Machine-level
+  Ping/HTTP checks remain independent. HTTP checks consider 2xx healthy, time out
+  after five seconds, do not follow redirects, and require valid HTTPS certificates.
+  The dashboard groups machine and provider checks separately. A healthy provider
+  does not guarantee every model is loaded. Changes to provider configuration or
+  tokens invalidate its previous health result on the next polling cycle.
+  **Save machine** persists nested edits atomically; **Cancel** discards edits and
+  replacement tokens. This page only configures checks; it does not execute them.
 
 ### Background health monitoring
 
@@ -153,12 +171,18 @@ EF Core stores these models in PostgreSQL through `WolaiDbContext`:
 
 - `UnifiCredentials`: name, optional description, encrypted username/password,
   and gateway IP. Independent of machines.
-- `Machine`: name, optional description, IP, MAC, and collections of models and health checks.
-- `Model`: machine ID, required provider and name (up to 200 characters each),
-  and port (1–65535). Deleting a machine also deletes its models, unless a model
-  is referenced by a virtual model; remove its proxy mappings first.
+- `Machine`: name, optional description, IP, MAC, and collections of providers and health checks.
+- `InferenceProvider`: machine ID, required name and software type (up to 200
+  characters each), HTTP/HTTPS scheme, port, authentication type, encrypted optional
+  bearer token, optional health-check path, authentication toggle for health checks,
+  configuration revision, and models.
+- `Model`: provider ID and required backend API model identifier (up to 200 characters).
+  Deleting a machine cascades to its providers and models; deleting a provider
+  cascades to its models. Models referenced by virtual-model mappings prevent either
+  deletion; remove those mappings first.
 - `VirtualModel`: unique, case-sensitive public model name, enabled status, and
   one or more targets referencing existing machine models. Managed on `/proxy`.
+  Each target also stores its optional wake-on-request policy and startup limits.
 - `HealthCheck`: machine ID, name, type (`Ping` or `Http`), and target.
   Ping targets are IP addresses; HTTP targets are full HTTP/HTTPS URLs including
   any port and path. Deleting a machine also deletes its health checks.
@@ -167,7 +191,8 @@ All IDs are GUIDs generated when entities are created. Normal EF Core
 `SaveChanges` calls validate required fields and addresses. The initial migration
 is applied by the existing startup migration code.
 
-Credential encryption uses ASP.NET Core Data Protection. Keys default to
+UniFi credentials and provider bearer tokens use ASP.NET Core Data Protection,
+with separate protection purposes. Keys default to
 `src/Wolai.Web/.keys` (the web app's content root); override with
 `DataProtection:KeyRingPath` or the environment variable
 `DataProtection__KeyRingPath`. Keep this directory persistent across deployments
@@ -179,10 +204,13 @@ and use protected storage in production. Never commit keys or log plaintext
 credentials.
 
 A unique constant column and database check constraint enforce a single UniFi
-credentials record, even for concurrent inserts. If an existing database already
-contains multiple credential records, keep only the intended record before
-applying the `SingleUnifiCredentials` migration. No credentials are deleted
-automatically. Proxy routing is stored in the database and managed on `/proxy`.
+credentials record, even for concurrent inserts. Proxy routing is stored in the
+database and managed on `/proxy`.
+
+**Development schema reset:** the provider refactor replaces the previous migration
+history with `InitialProviderSchema`. There is no existing-data upgrade path.
+Drop/recreate an old local development database before starting this version.
+Startup applies the new schema; it does not automatically wipe databases.
 
 Run the page and service tests with:
 
@@ -190,15 +218,22 @@ Run the page and service tests with:
 dotnet test tests/Wolai.Web.Tests/Wolai.Web.Tests.csproj
 ```
 
+Tests default to isolated SQLite databases. To exercise the PostgreSQL migrations
+and constraints too, set `WOLAI_TEST_POSTGRES` to a local PostgreSQL connection
+string whose account can create databases, then run the same command. Each test
+creates and drops its own randomly named `wolai_tests_*` database; it never resets
+the database named in that connection string. Never commit connection secrets.
+
 ## Configure the LLM proxy
 
 All proxy mappings are configured through the Blazor **Proxy** page (`/proxy`)
 and persisted in PostgreSQL. There are no proxy settings in `appsettings.json`.
 
-1. On `/machines`, add your backend machines and their models. The model's Name
-   must be the exact identifier accepted by that backend; Port is its API port.
+1. On `/machines`, add machines, their provider instances (including endpoint and
+   optional Bearer authentication), and each provider's models. A model's Name must
+   be the exact identifier accepted by that backend.
 2. On `/proxy`, select **Add virtual model**, enter a public name such as
-   `local-model`, and select one or more machine/model targets.
+   `local-model`, and select one or more machine/provider/model targets.
 3. Save, then configure your agent's OpenAI-compatible base URL as
    `https://<wolai-host>/v1` and its model as `local-model`.
 
@@ -217,14 +252,20 @@ not translate differences between their APIs.
 Use **Edit** to change the name or targets, or disable a virtual model. **Delete**
 removes the mapping after confirmation. Saves apply to subsequent requests without
 restarting; requests already in progress continue with their original configuration.
-Machine IP, model name, and port changes saved on `/machines` also refresh routing.
+Machine IP, model name, provider endpoint, and token changes saved on `/machines`
+also refresh routing.
 This is a single-web-instance design; cross-instance configuration synchronization
 is not implemented.
 
-Backends must expose an OpenAI-compatible API over HTTP at the selected machine's
-IP and model's port. Incoming paths and queries are preserved, so backends must
-serve `/v1/*`. Backend credentials are not stored separately: the caller's
-Authorization header is forwarded unchanged.
+Backends must expose an OpenAI-compatible API over HTTP or HTTPS at the selected
+machine's IP and provider's port. Incoming paths and queries are preserved, so
+backends must serve `/v1/*`.
+
+**Caller-token passthrough has been removed.** For Bearer providers, the proxy
+replaces incoming Authorization with the selected provider's saved token. For
+None providers, it removes Authorization entirely. Tokens are applied per request
+only after backend selection and are not put into YARP metadata or dashboard
+snapshots. Backend authentication does not authenticate clients to Wolai.
 
 `GET /v1/models` lists enabled virtual names only. With no configuration it returns
 an empty list. JSON POST endpoints such as chat completions, completions, responses,
@@ -237,13 +278,78 @@ passthrough.
 Backend API errors and response bodies—including backend-reported model names—are
 preserved. SSE responses remain streamed, and client disconnects cancel forwarding.
 A missing target or a backend connection failure returns a clear JSON `503`.
-There are no automatic retries, health-based failover, or conversation affinity:
+There are no automatic inference retries, health-based failover, or conversation affinity:
 an unavailable target can fail its turn even if another target is reachable.
-Machine dashboard health checks remain independent of proxy routing.
+Optional wake-on-request can wait for the selected target before forwarding, as described below.
+Machine dashboard health results remain independent of proxy routing.
 
-**Migration from the old proxy:** recreate the old backend as a machine/model and
+**Migration from the old proxy:** recreate the old backend as a machine/provider/model and
 each `ModelAliases` entry as a virtual model on `/proxy`. The old `ModelAliases` and
 `ReverseProxy` settings are no longer read; there is no automatic import.
+
+### Wake a proxy target automatically
+
+On `/proxy`, edit a virtual model, select a backend target, and expand its
+**Wake-on-LAN** section. Enable **Wake on request** to hold incoming requests while
+that target starts. The feature defaults to **off**, including for existing targets.
+Configure the provider's health-check path (for example `/health`) on `/machines`
+first, and save working UniFi credentials on `/credentials`. The machine's existing
+MAC address and gateway settings are reused; WoL must already work for that machine.
+
+| Per-target setting | Default | Allowed range |
+| --- | --- | --- |
+| Wake/readiness deadline | 180 seconds | 1–3600 seconds |
+| Readiness poll interval | 2 seconds | 1–60 seconds |
+| Readiness check timeout | 5 seconds | 1–30 seconds |
+| Wake cooldown | 30 seconds | 1–3600 seconds |
+| Maximum waiting requests | 20 | 1–100 |
+| Retry-After | 30 seconds | 1–3600 seconds |
+
+Poll intervals and check timeouts cannot exceed the startup deadline. The deadline
+covers the entire readiness wait, including its initial check and UniFi calls;
+it does not cover subsequent inference. Poll intervals are pauses between completed
+checks, not a fixed-rate schedule. Saves apply to new requests; pending requests keep
+their selected endpoint, model, authentication, and startup policy.
+
+The proxy selects a target using normal round-robin routing, checks provider
+readiness immediately, sends WoL if unavailable, and polls until ready. Only then
+does it forward the original request, once, and stream the backend response normally.
+No response headers or fake SSE data are sent during startup. The readiness check
+uses the provider's configured authentication toggle, requires a 2xx response, does
+not follow redirects, and validates HTTPS certificates. A 401/403 is reported as a
+configuration error rather than triggering WoL. A failed check means unavailable,
+not necessarily powered off. Provider health may not guarantee that a particular
+model is loaded; choose a readiness endpoint appropriate to your inference server.
+Removing a provider's health-check path requires disabling its wake-enabled targets first.
+
+Concurrent requests share polling when provider endpoint/revision and polling
+settings match. Wake calls are serialized/deduplicated per machine, even across
+different providers and virtual models. While targets remain unavailable, wake
+packets may be resent after the cooldown. The strictest cooldown among active
+waiters applies, measured from the last wake attempt. Polling stops when its last
+waiter leaves; a wake call already in progress may finish. Client disconnects cancel
+only that client's wait/forwarding, not other requests or the machine's boot.
+
+Startup deadline expiry, wake failures, and a full target queue produce JSON `503`
+responses with the configured `Retry-After` header. Clients are not guaranteed to
+honor this header. Requests being checked for readiness count toward the per-target
+queue limit, across configuration refreshes. JSON proxy request bodies are limited
+to **1 MiB**, including when wake-on-request is off; larger bodies return `413`.
+Request buffering spills to temporary files above 64 KiB, so allow writable temporary
+storage. Queue slots are released before inference begins.
+
+**Client and upstream timeouts must allow startup plus initial inference.** Wolai
+cannot extend a client's or load balancer's first-byte/response-header timeout. For
+a 60+ second boot, start with a 180-second readiness deadline and a client/upstream
+budget of at least 300 seconds, then adjust for model loading and first-token time.
+Backend forwarding/stream inactivity timeouts are separate and start after the wait.
+No inference POST is automatically replayed on transport failure.
+
+Startup coordination is in memory and **single-instance only**, like existing proxy
+configuration and health monitoring. Multiple replicas would require shared wake
+coordination and admission limits. The incremental `AddTargetWakeSettings` migration
+preserves existing mappings and backfills disabled/default policies; startup applies
+it automatically. This does not change the earlier provider-schema reset requirement.
 
 ### Try it
 
@@ -261,14 +367,13 @@ configure your machines and virtual models, then test:
 export PROXY_URL="https://localhost:<web-port>"
 curl -N "$PROXY_URL/v1/chat/completions" \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_BACKEND_KEY' \
   -d '{"model":"local-model","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
 
 curl "$PROXY_URL/v1/models"
 ```
 
 Trust the local HTTPS development certificate with `dotnet dev-certs https --trust`
-if needed. If the backend does not require a key, omit the Authorization header.
+if needed. Configure any backend token on its provider in `/machines`, not in curl.
 
 **Keep Wolai private.** The app adds no authentication or rate limits. Anyone who
 can access it can change proxy mappings and send requests to your backends.

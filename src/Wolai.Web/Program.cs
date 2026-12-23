@@ -17,7 +17,7 @@ builder.Services.AddDataProtection()
         ?? Path.Combine(builder.Environment.ContentRootPath, ".keys")));
 builder.Services.AddSingleton<ProxyConfiguration>();
 builder.Services.AddSingleton<IProxyConfigProvider>(services => services.GetRequiredService<ProxyConfiguration>());
-builder.Services.AddReverseProxy();
+builder.Services.AddReverseProxy().AddProviderAuthentication();
 
 // Add services to the container.
 builder.Services.Configure<UnifiOptions>(builder.Configuration.GetSection("Unifi"));
@@ -30,6 +30,17 @@ builder.Services.AddOptions<MachineHealthOptions>()
         "MachineHealth:StaleAfterSeconds must be at least IntervalSeconds.")
     .ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<TargetWakeCoordinator>();
+#pragma warning disable EXTEXP0001
+builder.Services.AddHttpClient<ITargetWakeOperations, TargetWakeOperations>(client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan; // Each readiness probe owns its configured timeout.
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseCookies = false
+}).RemoveAllResilienceHandlers();
+#pragma warning restore EXTEXP0001
 builder.Services.AddSingleton<MachineHealthState>();
 builder.Services.AddHostedService<MachineHealthWorker>();
 #pragma warning disable EXTEXP0001 // Opt this polling client out of Aspire's default retries.

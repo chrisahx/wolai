@@ -12,7 +12,7 @@
 <h1>Proxy</h1>
 <p>Point your agent at <code>/v1</code> on this server and use a virtual model name.
     Requests are distributed round-robin between the selected targets.</p>
-<p>Backends must expose an OpenAI-compatible API over HTTP.
+<p>Backends must expose an OpenAI-compatible API over HTTP or HTTPS.
     Configure their names and ports on <a href="/machines">Machines</a>.
     This proxy adds no authentication; keep it on a trusted network.</p>
 
@@ -33,7 +33,7 @@ else if (!_loadFailed)
             <ul>
                 @foreach (var target in model.Targets)
                 {
-                    <li>@target.Model.Machine.Name → @target.Model.Name (HTTP, port @target.Model.Port)</li>
+                    <li>@target.Model.InferenceProvider.Machine.Name → @target.Model.InferenceProvider.Name → @target.Model.Name (@target.Model.InferenceProvider.Scheme, port @target.Model.InferenceProvider.Port)</li>
                 }
             </ul>
             <button type="button" disabled="@(_editing || _saving)" @onclick="() => Edit(model)">Edit</button>
@@ -76,8 +76,25 @@ else if (!_loadFailed)
                         <label>
                             <input type="checkbox" checked="@_selected.Contains(backend.Id)"
                                    @onchange="e => Select(backend.Id, e.Value is true)" />
-                            @backend.Machine.Name → @backend.Name (HTTP, port @backend.Port)
+                            @backend.InferenceProvider.Machine.Name → @backend.InferenceProvider.Name → @backend.Name (@backend.InferenceProvider.Scheme, port @backend.InferenceProvider.Port)
                         </label>
+                        @if (_selected.Contains(backend.Id))
+                        {
+                            var settings = _wakeSettings[backend.Id];
+                            <details>
+                                <summary>Wake-on-LAN @(settings.WakeOnRequest ? "(enabled)" : "(disabled)")</summary>
+                                <label><InputCheckbox @bind-Value="settings.WakeOnRequest" /> Wake on request</label>
+                                <p>Uses this machine's MAC address and saved UniFi credentials. Requires a provider health-check path on Machines.</p>
+                                <div><label>Wake/readiness deadline (seconds) <InputNumber @bind-Value="settings.WakeDeadlineSeconds" /></label></div>
+                                <div><label>Readiness poll interval (seconds) <InputNumber @bind-Value="settings.ReadinessPollSeconds" /></label></div>
+                                <div><label>Readiness check timeout (seconds) <InputNumber @bind-Value="settings.ReadinessTimeoutSeconds" /></label></div>
+                                <div><label>Wake cooldown (seconds) <InputNumber @bind-Value="settings.WakeCooldownSeconds" /></label></div>
+                                <div><label>Maximum waiting requests (1–100) <InputNumber @bind-Value="settings.MaxWaitingRequests" /></label></div>
+                                <div><label>Retry-After (seconds) <InputNumber @bind-Value="settings.RetryAfterSeconds" /></label></div>
+                                <p>Clients and upstream proxies must allow startup plus initial inference time. Wolai cannot extend their timeouts.
+                                    A healthy provider does not necessarily mean the selected model is loaded.</p>
+                            </details>
+                        }
                     </div>
                 }
                 <button type="submit">@(_saving ? "Saving…" : "Save")</button>
@@ -97,6 +114,7 @@ else if (!_loadFailed)
     private List<Model> _backends = [];
     private VirtualModel _draft = new();
     private HashSet<Guid> _selected = [];
+    private Dictionary<Guid, VirtualModelTarget> _wakeSettings = new();
     private bool _loading = true;
     private bool _loadFailed;
     private bool _editing;
@@ -122,11 +140,24 @@ else if (!_loadFailed)
     {
         await using var scope = ScopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
+        _backends = await db.Models.AsNoTracking()
+            .OrderBy(x => x.InferenceProvider.Machine.Name).ThenBy(x => x.Name)
+            .Select(x => new Model
+            {
+                Id = x.Id, Name = x.Name, InferenceProviderId = x.InferenceProviderId,
+                InferenceProvider = new InferenceProvider
+                {
+                    Id = x.InferenceProvider.Id, Name = x.InferenceProvider.Name,
+                    Type = x.InferenceProvider.Type, Scheme = x.InferenceProvider.Scheme,
+                    Port = x.InferenceProvider.Port,
+                    Machine = new Machine { Name = x.InferenceProvider.Machine.Name }
+                }
+            }).ToListAsync();
         _models = await db.VirtualModels.AsNoTracking().Include(x => x.Targets)
-            .ThenInclude(x => x.Model).ThenInclude(x => x.Machine)
-            .AsSplitQuery().OrderBy(x => x.Name).ToListAsync();
-        _backends = await db.Models.AsNoTracking().Include(x => x.Machine)
-            .OrderBy(x => x.Machine.Name).ThenBy(x => x.Name).ToListAsync();
+            .OrderBy(x => x.Name).ToListAsync();
+        var backends = _backends.ToDictionary(x => x.Id);
+        foreach (var target in _models.SelectMany(x => x.Targets))
+            target.Model = backends[target.ModelId];
     }
 
     private void Edit(VirtualModel model)
@@ -134,6 +165,9 @@ else if (!_loadFailed)
         _isNew = !_models.Any(x => x.Id == model.Id);
         _draft = new VirtualModel { Id = model.Id, Name = model.Name, Enabled = model.Enabled };
         _selected = model.Targets.Select(x => x.ModelId).ToHashSet();
+        _wakeSettings = _backends.ToDictionary(x => x.Id, x => new VirtualModelTarget { ModelId = x.Id });
+        foreach (var target in model.Targets)
+            _wakeSettings[target.ModelId].CopyWakeSettingsFrom(target);
         _editing = true;
         _deleteId = null;
         _message = null;
@@ -148,6 +182,7 @@ else if (!_loadFailed)
     private void Cancel()
     {
         _editing = false;
+        _wakeSettings.Clear();
         _message = null;
     }
 
@@ -180,6 +215,11 @@ else if (!_loadFailed)
                 db.Remove(target);
             foreach (var id in _selected.Except(model.Targets.Select(x => x.ModelId)))
                 model.Targets.Add(new VirtualModelTarget { ModelId = id });
+            foreach (var target in model.Targets.Where(x => _selected.Contains(x.ModelId)))
+            {
+                target.CopyWakeSettingsFrom(_wakeSettings[target.ModelId]);
+                Validator.ValidateObject(target, new ValidationContext(target), true);
+            }
             if (_isNew) db.VirtualModels.Add(model);
             await db.SaveChangesAsync();
             await Configuration.RefreshAsync();

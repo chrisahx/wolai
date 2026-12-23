@@ -41,13 +41,18 @@ public sealed class MachineHealthWorker(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<WolaiDbContext>();
-            var machines = await db.Machines.AsNoTracking().Include(x => x.HealthChecks)
-                .OrderBy(x => x.Name).ToListAsync(cancellationToken);
+            var machines = await db.Machines.AsNoTracking().Include(x => x.HealthChecks).Include(x => x.Providers)
+                .AsSplitQuery().OrderBy(x => x.Name).ToListAsync(cancellationToken);
             var hasCredentials = await db.UnifiCredentials.AnyAsync(cancellationToken);
             var configuration = machines.Select(machine => new MachineHealthMachine(
                 machine.Id, machine.Name, machine.Description, machine.IpAddress, machine.MacAddress,
                 machine.HealthChecks.OrderBy(x => x.Name).Select(check => new MachineHealthCheck(
-                    check.Id, check.Name, check.Type, check.Target)).ToImmutableArray())).ToImmutableArray();
+                    check.Id, check.Name, check.Type, check.Target))
+                    .Concat(machine.Providers.Where(p => !string.IsNullOrEmpty(p.HealthCheckPath)).Select(p =>
+                        new MachineHealthCheck(p.Id, p.Name, HealthCheckType.Http,
+                            new Uri(p.BaseUri, p.HealthCheckPath).AbsoluteUri, p.Id, p.Revision)))
+                    .ToImmutableArray())).ToImmutableArray();
+            var providers = machines.SelectMany(m => m.Providers).ToDictionary(p => p.Id);
             state.Reconcile(configuration, hasCredentials);
 
             var health = scope.ServiceProvider.GetRequiredService<MachineHealthService>();
@@ -63,7 +68,10 @@ public sealed class MachineHealthWorker(
                     var healthy = await health.IsHealthyAsync(new HealthCheck
                     {
                         Id = check.Id, Name = check.Name, Type = check.Type, Target = check.Target
-                    }, token);
+                    }, token, check.ProviderId is Guid providerId &&
+                        providers[providerId].HealthCheckUseAuthentication &&
+                        providers[providerId].AuthenticationType == ProviderAuthenticationType.Bearer
+                            ? providers[providerId].BearerToken : null);
                     status = healthy ? MachineHealthStatus.Healthy : MachineHealthStatus.Unhealthy;
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)

@@ -53,6 +53,57 @@ namespace Wolai.Web.Data.Migrations
                     b.ToTable("HealthChecks");
                 });
 
+            modelBuilder.Entity("Wolai.Web.Data.Models.InferenceProvider", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AuthenticationType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("BearerToken")
+                        .HasColumnType("text");
+
+                    b.Property<string>("HealthCheckPath")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<bool>("HealthCheckUseAuthentication")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("MachineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Scheme")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MachineId");
+
+                    b.ToTable("InferenceProviders");
+                });
+
             modelBuilder.Entity("Wolai.Web.Data.Models.Machine", b =>
                 {
                     b.Property<Guid>("Id")
@@ -89,7 +140,7 @@ namespace Wolai.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("MachineId")
+                    b.Property<Guid>("InferenceProviderId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Name")
@@ -97,17 +148,9 @@ namespace Wolai.Web.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
-                    b.Property<int>("Port")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Provider")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
                     b.HasKey("Id");
 
-                    b.HasIndex("MachineId");
+                    b.HasIndex("InferenceProviderId");
 
                     b.ToTable("Models");
                 });
@@ -186,6 +229,27 @@ namespace Wolai.Web.Data.Migrations
                     b.Property<Guid>("ModelId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("MaxWaitingRequests")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReadinessPollSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReadinessTimeoutSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RetryAfterSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WakeCooldownSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WakeDeadlineSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("WakeOnRequest")
+                        .HasColumnType("boolean");
+
                     b.HasKey("VirtualModelId", "ModelId");
 
                     b.HasIndex("ModelId");
@@ -204,15 +268,26 @@ namespace Wolai.Web.Data.Migrations
                     b.Navigation("Machine");
                 });
 
-            modelBuilder.Entity("Wolai.Web.Data.Models.Model", b =>
+            modelBuilder.Entity("Wolai.Web.Data.Models.InferenceProvider", b =>
                 {
                     b.HasOne("Wolai.Web.Data.Models.Machine", "Machine")
-                        .WithMany("Models")
+                        .WithMany("Providers")
                         .HasForeignKey("MachineId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.Navigation("Machine");
+                });
+
+            modelBuilder.Entity("Wolai.Web.Data.Models.Model", b =>
+                {
+                    b.HasOne("Wolai.Web.Data.Models.InferenceProvider", "InferenceProvider")
+                        .WithMany("Models")
+                        .HasForeignKey("InferenceProviderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("InferenceProvider");
                 });
 
             modelBuilder.Entity("Wolai.Web.Data.Models.VirtualModelTarget", b =>
@@ -234,11 +309,16 @@ namespace Wolai.Web.Data.Migrations
                     b.Navigation("VirtualModel");
                 });
 
+            modelBuilder.Entity("Wolai.Web.Data.Models.InferenceProvider", b =>
+                {
+                    b.Navigation("Models");
+                });
+
             modelBuilder.Entity("Wolai.Web.Data.Models.Machine", b =>
                 {
                     b.Navigation("HealthChecks");
 
-                    b.Navigation("Models");
+                    b.Navigation("Providers");
                 });
 
             modelBuilder.Entity("Wolai.Web.Data.Models.VirtualModel", b =>

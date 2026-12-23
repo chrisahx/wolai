@@ -7,6 +7,10 @@ namespace Wolai.Web.Proxy;
 public sealed class ModelRoutingMiddleware(RequestDelegate next)
 {
     internal static readonly object BodyKey = new();
+    internal static readonly object CredentialsKey = new();
+    internal static readonly object SelectedTokenKey = new();
+    internal static readonly object WakeTargetsKey = new();
+    internal const int MaxBodyBytes = 1024 * 1024;
 
     public async Task InvokeAsync(HttpContext context, ProxyConfiguration configuration, IProxyStateLookup proxyState)
     {
@@ -32,11 +36,21 @@ public sealed class ModelRoutingMiddleware(RequestDelegate next)
             return;
         }
 
-        request.EnableBuffering();
+        if (request.ContentLength > MaxBodyBytes)
+        {
+            await ErrorAsync(context, 413, "Proxy request bodies must not exceed 1 MiB.");
+            return;
+        }
+        request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: MaxBodyBytes);
         JsonNode? body;
         try
         {
             body = await JsonNode.ParseAsync(request.Body, cancellationToken: context.RequestAborted);
+        }
+        catch (IOException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            await ErrorAsync(context, 413, "The request body could not be buffered within the 1 MiB limit.");
+            return;
         }
         catch (JsonException)
         {
@@ -63,7 +77,8 @@ public sealed class ModelRoutingMiddleware(RequestDelegate next)
             return;
         }
 
-        if (!proxyState.TryGetCluster(clusterConfig.ClusterId, out var cluster))
+        if (!proxyState.TryGetCluster(clusterConfig.ClusterId, out var cluster)
+            || !ReferenceEquals(cluster.Model.Config, clusterConfig))
         {
             await ErrorAsync(context, 503, "The virtual model configuration is updating. Please try again.");
             return;
@@ -76,6 +91,8 @@ public sealed class ModelRoutingMiddleware(RequestDelegate next)
             return;
         }
 
+        context.Items[CredentialsKey] = configuration.CredentialsFor(clusterConfig);
+        context.Items[WakeTargetsKey] = configuration.WakeTargetsFor(clusterConfig);
         context.Items[BodyKey] = json;
         await next(context);
         // Keep backend API errors unchanged; only replace local transport errors.
@@ -108,6 +125,33 @@ public sealed class BackendModelMiddleware(RequestDelegate next)
             return;
         }
 
+        var targets = (IReadOnlyDictionary<string, WakeTarget>)context.Items[ModelRoutingMiddleware.WakeTargetsKey]!;
+        if (!targets.TryGetValue(destinations[0].DestinationId, out var target))
+        {
+            await ModelRoutingMiddleware.ErrorAsync(context, 503, "The virtual model configuration is updating. Please try again.");
+            return;
+        }
+        if (target.Policy.Enabled)
+        {
+            try
+            {
+                await context.RequestServices.GetRequiredService<TargetWakeCoordinator>().WaitAsync(target, context.RequestAborted);
+            }
+            catch (WakeWaitException ex)
+            {
+                context.Response.Headers.RetryAfter = target.Policy.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                await ModelRoutingMiddleware.ErrorAsync(context, 503, ex.Message);
+                return;
+            }
+            catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                await ModelRoutingMiddleware.ErrorAsync(context, 503, "The proxy is shutting down. Please try again.");
+                return;
+            }
+        }
+
+        var credentials = (IReadOnlyDictionary<string, string?>)context.Items[ModelRoutingMiddleware.CredentialsKey]!;
+        context.Items[ModelRoutingMiddleware.SelectedTokenKey] = credentials[destinations[0].DestinationId];
         var body = (JsonObject)context.Items[ModelRoutingMiddleware.BodyKey]!;
         body["model"] = destinations[0].Model.Config.Metadata![ProxyConfiguration.BackendModel];
         await using var rewritten = new MemoryStream();

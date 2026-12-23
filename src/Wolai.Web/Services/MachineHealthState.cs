@@ -6,7 +6,8 @@ namespace Wolai.Web.Services;
 
 public enum MachineHealthStatus { Unknown, Healthy, Unhealthy, Error }
 
-public sealed record MachineHealthCheck(Guid Id, string Name, HealthCheckType Type, string Target);
+public sealed record MachineHealthCheck(Guid Id, string Name, HealthCheckType Type, string Target,
+    Guid? ProviderId = null, Guid? Revision = null);
 public sealed record MachineHealthMachine(Guid Id, string Name, string? Description,
     string IpAddress, string MacAddress, ImmutableArray<MachineHealthCheck> HealthChecks);
 public sealed record MachineHealthResult(MachineHealthStatus Status, DateTimeOffset CheckedAt);
