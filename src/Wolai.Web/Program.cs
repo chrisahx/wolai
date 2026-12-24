@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Wolai.Web.Authentication;
 using Wolai.Web.Components;
 using Wolai.Web.Data;
 using Wolai.Web.Proxy;
@@ -18,6 +19,7 @@ builder.Services.AddDataProtection()
 builder.Services.AddSingleton<ProxyConfiguration>();
 builder.Services.AddSingleton<IProxyConfigProvider>(services => services.GetRequiredService<ProxyConfiguration>());
 builder.Services.AddReverseProxy().AddProviderAuthentication();
+builder.Services.AddDashboardAuthentication(builder.Configuration);
 
 // Add services to the container.
 builder.Services.Configure<UnifiOptions>(builder.Configuration.GetSection("Unifi"));
@@ -79,6 +81,8 @@ app.UseWhen(context => !context.Request.Path.StartsWithSegments("/v1"), branch =
     branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 });
 app.UseHttpsRedirection();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapReverseProxy(proxyPipeline =>
@@ -87,9 +91,12 @@ app.MapReverseProxy(proxyPipeline =>
     proxyPipeline.UseLoadBalancing();
     proxyPipeline.UseMiddleware<BackendModelMiddleware>();
 });
+app.MapDashboardAuthEndpoints();
 app.MapDefaultEndpoints();
 app.MapStaticAssets();
+// Default-deny: every Blazor page requires a dashboard session; /v1, health and static assets stay anonymous.
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+    .AddInteractiveServerRenderMode()
+    .RequireAuthorization();
 
 await app.RunAsync();

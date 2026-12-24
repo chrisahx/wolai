@@ -161,9 +161,51 @@ only for the UniFi HTTP client. This skips server identity verification; use it
 only on a trusted local network. In production, leave it `false` and configure a
 trusted gateway certificate.
 
-The app currently adds no application-level authentication. Keep these pages
-private: anyone with access can change credentials, configure network targets,
-and send wake requests.
+The dashboard requires sign-in with a single admin account; see
+[Dashboard authentication](#dashboard-authentication) below.
+
+## Dashboard authentication
+
+The Blazor dashboard is protected by cookie authentication with a single admin
+account seeded from configuration. All component pages (`/`, `/credentials`,
+`/machines`, `/proxy`) require a session; anonymous requests are redirected to
+`/login`. The `/v1` LLM proxy API, health endpoints and static assets remain
+anonymous, so existing LLM clients and monitoring keep working unchanged.
+
+### Configuration
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `Auth:Username` | `admin` | Admin account name. Must not be empty. |
+| `Auth:Password` | (none) | Optional. When set, must be at least 8 characters. When empty or absent, a random password is generated on every run. |
+| `Auth:SessionHours` | `8` | Sliding session expiration in hours. Must be at least 1. |
+
+Invalid values (empty username, a configured password shorter than 8 characters,
+or `SessionHours` below 1) fail startup fast with a clear configuration error.
+
+### Generated passwords
+
+When `Auth:Password` is not set, the app generates a cryptographically random
+password at startup and logs it once to the console at Warning level with
+guidance. The generated password is never persisted anywhere and changes on
+every restart, so each run without a configured password gets a fresh one.
+For real deployments, set a persistent password through the `Auth__Password`
+environment variable (or user-secrets/a secret store) instead of committing it
+to `appsettings.json`. A configured password is never written to logs.
+
+### Session and login hardening
+
+- The session cookie `.Wolai.Auth` is `HttpOnly`, `Secure` and `SameSite=Lax`,
+  with sliding expiration of `Auth:SessionHours`.
+- Login and logout are antiforgery-protected form POSTs to `/account/login`
+  and `/account/logout`.
+- `returnUrl` is honored only for local absolute paths, so a login cannot be
+  turned into an open redirect.
+- Wrong username and wrong password produce the same generic failure, and the
+  credential comparison is timing-resistant.
+
+Known limitation: an established Blazor Server circuit persists until
+reconnect; session expiry takes effect on the next full page load.
 
 ## Database models
 
@@ -375,5 +417,8 @@ curl "$PROXY_URL/v1/models"
 Trust the local HTTPS development certificate with `dotnet dev-certs https --trust`
 if needed. Configure any backend token on its provider in `/machines`, not in curl.
 
-**Keep Wolai private.** The app adds no authentication or rate limits. Anyone who
-can access it can change proxy mappings and send requests to your backends.
+**Keep Wolai private.** The dashboard requires the admin sign-in described in
+[Dashboard authentication](#dashboard-authentication), but the app adds no rate
+limits and the `/v1` proxy API and health endpoints stay open by design: anyone
+who can reach `/v1` can send requests to your backends, so restrict network
+access to trusted clients as appropriate.
