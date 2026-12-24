@@ -40,7 +40,11 @@ public static class DashboardAuthExtensions
             {
                 options.Cookie.Name = AuthCookieName;
                 options.Cookie.HttpOnly = true;
-                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                // SameAsRequest marks the cookie Secure on HTTPS requests only. With Always, a
+                // plain-HTTP deployment outside localhost (browsers accept Secure cookies on
+                // http://localhost but discard them elsewhere) silently drops the session cookie,
+                // so sign-in redirects back to the login page with no error at all.
+                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.LoginPath = LoginPath;
                 options.ReturnUrlParameter = "returnUrl";

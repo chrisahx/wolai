@@ -195,8 +195,18 @@ to `appsettings.json`. A configured password is never written to logs.
 
 ### Session and login hardening
 
-- The session cookie `.Wolai.Auth` is `HttpOnly`, `Secure` and `SameSite=Lax`,
-  with sliding expiration of `Auth:SessionHours`.
+- The session cookie `.Wolai.Auth` is `HttpOnly` and `SameSite=Lax`, with
+  sliding expiration of `Auth:SessionHours`. It is marked `Secure` on HTTPS
+  requests only (`SameAsRequest`). Browsers discard `Secure` cookies sent over
+  plain HTTP (except on `localhost`), so an always-`Secure` cookie would make
+  sign-in silently fail on HTTP deployments reachable by hostname or IP: the
+  server accepts the credentials, the browser drops the cookie, and the next
+  request is challenged back to the login page. Serve the dashboard over HTTPS
+  (for example via Caddy) for the full hardening.
+- Behind a reverse proxy the app trusts `X-Forwarded-For` and
+  `X-Forwarded-Proto` from loopback peers only, so the `Secure` flag follows
+  the real scheme when a local proxy (for example Pangolin) terminates TLS;
+  forwarded headers from external clients are ignored.
 - Login and logout are antiforgery-protected form POSTs to `/account/login`
   and `/account/logout`.
 - `returnUrl` is honored only for local absolute paths, so a login cannot be

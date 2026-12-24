@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Wolai.Web.Authentication;
 using Wolai.Web.Components;
@@ -20,6 +21,16 @@ builder.Services.AddSingleton<ProxyConfiguration>();
 builder.Services.AddSingleton<IProxyConfigProvider>(services => services.GetRequiredService<ProxyConfiguration>());
 builder.Services.AddReverseProxy().AddProviderAuthentication();
 builder.Services.AddDashboardAuthentication(builder.Configuration);
+// Trust X-Forwarded-For/-Proto from local reverse proxies only (Pangolin, the Aspire dcp proxy).
+// The app is bound to loopback, so every legitimate proxy connects from loopback and external
+// clients cannot spoof the scheme. A spoofed https header would at worst mark the session cookie
+// Secure, which browsers drop over HTTP, so the failure mode stays fail-closed.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Add(System.Net.IPAddress.Loopback);
+    options.KnownProxies.Add(System.Net.IPAddress.IPv6Loopback);
+});
 
 // Add services to the container.
 builder.Services.Configure<UnifiOptions>(builder.Configuration.GetSection("Unifi"));
@@ -69,6 +80,8 @@ await using (var scope = app.Services.CreateAsyncScope())
 await app.Services.GetRequiredService<ProxyConfiguration>().RefreshAsync();
 
 // Configure the HTTP request pipeline.
+// First so HSTS, HTTPS redirection and the cookie Secure policy all see the real scheme.
+app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);

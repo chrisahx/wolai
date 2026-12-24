@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Configuration;
@@ -32,9 +33,14 @@ public sealed partial class DashboardAuthTests
         Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
         Assert.Equal("/", login.Headers.Location?.OriginalString);
         var cookie = host.RequireAuthCookie(login);
-        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
+        // Compare attribute segments so the encrypted payload can never collide with an attribute name.
+        var attributes = cookie.Split(';').Skip(1).Select(attribute => attribute.Trim()).ToList();
+        Assert.Contains("httponly", attributes);
+        Assert.Contains("samesite=lax", attributes);
+        // SameAsRequest: the test host is plain HTTP, so the cookie must not be marked Secure.
+        // A Secure cookie sent over HTTP is discarded by browsers, which would make sign-in
+        // silently redirect back to the login page with no error.
+        Assert.DoesNotContain("secure", attributes);
     }
 
     [Fact]
@@ -254,6 +260,25 @@ public sealed partial class DashboardAuthTests
     }
 
     [Fact]
+    public async Task ForwardedHttpsFromALocalProxyMarksTheSessionCookieSecure()
+    {
+        // Mirrors Pangolin (or any local reverse proxy) terminating TLS and forwarding the
+        // real scheme; the app then marks the session cookie Secure like it would on direct HTTPS.
+        await using var host = await AuthHost.StartAsync(password: "configured-secret-1");
+        var (token, antiforgeryCookie) = await host.GetLoginFormAsync();
+        using var login = await host.PostLoginAsync("admin", "configured-secret-1", token, antiforgeryCookie,
+            forwardedProto: "https");
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        var attributes = host.RequireAuthCookie(login).Split(';').Skip(1).Select(a => a.Trim()).ToList();
+        Assert.Contains("secure", attributes);
+        // Without the forwarded header the same loopback request stays plain HTTP: no Secure flag,
+        // so browsers keep the cookie (the regression this policy pair exists to prevent).
+        using var plain = await host.PostLoginAsync("admin", "configured-secret-1", token, antiforgeryCookie);
+        var plainAttributes = host.RequireAuthCookie(plain).Split(';').Skip(1).Select(a => a.Trim()).ToList();
+        Assert.DoesNotContain("secure", plainAttributes);
+    }
+
+    [Fact]
     public async Task LoginPageServesFormWithUsernamePasswordAndAntiforgeryToken()
     {
         await using var host = await AuthHost.StartAsync(password: "configured-secret-1");
@@ -362,6 +387,13 @@ public sealed partial class DashboardAuthTests
                 builder.Services.AddSingleton<IProxyConfigProvider>(s => s.GetRequiredService<ProxyConfiguration>());
                 builder.Services.AddReverseProxy().AddProviderAuthentication();
                 builder.Services.AddDashboardAuthentication(builder.Configuration);
+                // Mirror Program.cs: trust forwarded headers from local proxies only.
+                builder.Services.Configure<ForwardedHeadersOptions>(options =>
+                {
+                    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                    options.KnownProxies.Add(System.Net.IPAddress.Loopback);
+                    options.KnownProxies.Add(System.Net.IPAddress.IPv6Loopback);
+                });
                 builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy(), ["live"]);
                 builder.Services.Configure<UnifiOptions>(options => options.Site = "default");
                 builder.Services.AddScoped<MachineWakeService>();
@@ -372,6 +404,7 @@ public sealed partial class DashboardAuthTests
 
                 var app = builder.Build();
                 await app.Services.GetRequiredService<ProxyConfiguration>().RefreshAsync();
+                app.UseForwardedHeaders();
                 app.UseAuthentication();
                 app.UseAuthorization();
                 app.UseAntiforgery();
@@ -423,7 +456,7 @@ public sealed partial class DashboardAuthTests
         }
 
         public async Task<HttpResponseMessage> PostLoginAsync(string username, string password,
-            string? antiforgeryToken, string? antiforgeryCookie, string? returnUrl = null)
+            string? antiforgeryToken, string? antiforgeryCookie, string? returnUrl = null, string? forwardedProto = null)
         {
             var form = new Dictionary<string, string> { ["username"] = username, ["password"] = password };
             if (returnUrl is not null) form["returnUrl"] = returnUrl;
@@ -433,6 +466,7 @@ public sealed partial class DashboardAuthTests
                 Content = new FormUrlEncodedContent(form)
             };
             if (antiforgeryCookie is not null) request.Headers.Add("Cookie", antiforgeryCookie);
+            if (forwardedProto is not null) request.Headers.Add("X-Forwarded-Proto", forwardedProto);
             return await Client.SendAsync(request);
         }
 
