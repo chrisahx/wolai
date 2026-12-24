@@ -1,4 +1,10 @@
 ﻿@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Antiforgery
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Http
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IAntiforgery Antiforgery
+@inject IHttpContextAccessor HttpContextAccessor
 
 <nav aria-label="Main navigation">
     <NavLink href="/" Match="NavLinkMatch.All">Dashboard</NavLink>
@@ -8,6 +14,13 @@
     <NavLink href="/machines">Machines</NavLink>
     <span> · </span>
     <NavLink href="/proxy">Proxy</NavLink>
+    <span class="account">
+        <span>@_username</span>
+        <form method="post" action="/account/logout">
+            <input type="hidden" name="__RequestVerificationToken" value="@_logoutToken" />
+            <button type="submit">Sign out</button>
+        </form>
+    </span>
 </nav>
 
 @Body
@@ -17,3 +30,19 @@
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    private string _username = "";
+    private string _logoutToken = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        _username = state.User.Identity?.Name ?? "";
+        // Issue the sign-out antiforgery token while the request is still rendering (static SSR);
+        // once the interactive circuit takes over, the token from this render stays in the page.
+        var context = HttpContextAccessor.HttpContext;
+        if (context is not null && !context.Response.HasStarted)
+            _logoutToken = Antiforgery.GetAndStoreTokens(context).RequestToken ?? "";
+    }
+}

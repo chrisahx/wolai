@@ -1,3 +1,15 @@
+.account {
+    float: right;
+}
+
+    .account form {
+        display: inline;
+    }
+
+    .account button {
+        margin-left: 0.5rem;
+    }
+
 #blazor-error-ui {
     color-scheme: light only;
     background: lightyellow;

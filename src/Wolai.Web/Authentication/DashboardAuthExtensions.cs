@@ -1,0 +1,163 @@
+using System.Net;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Wolai.Web.Authentication;
+
+/// <summary>
+/// Registers the dashboard cookie authentication and maps the anonymous login/logout endpoints.
+/// Program.cs and the integration tests compose the same wiring through these extensions.
+/// </summary>
+public static class DashboardAuthExtensions
+{
+    public const string AuthCookieName = ".Wolai.Auth";
+    public const string LoginPath = "/login";
+
+    // The same generic failure is returned for a wrong username and a wrong password so neither factor is disclosed.
+    private const string LoginFailureMessage = "Invalid username or password.";
+    private const string AntiforgeryFailureMessage = "The request could not be verified. Reload the page and try again.";
+
+    public static IServiceCollection AddDashboardAuthentication(this IServiceCollection services, IConfiguration configuration)
+    {
+        var auth = ValidateAuth(configuration.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions());
+
+        // Validation already failed fast above if the configuration is invalid; share the validated snapshot.
+        services.AddSingleton(auth);
+        services.AddSingleton<AdminCredentials>();
+        // Construct AdminCredentials during host startup so a generated password reaches the log before any request.
+        services.AddHostedService<AdminCredentialWarmup>();
+        services.AddHttpContextAccessor();
+        services.AddCascadingAuthenticationState();
+        services.AddAuthorization();
+        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(options =>
+            {
+                options.Cookie.Name = AuthCookieName;
+                options.Cookie.HttpOnly = true;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                options.Cookie.SameSite = SameSiteMode.Lax;
+                options.LoginPath = LoginPath;
+                options.ReturnUrlParameter = "returnUrl";
+                options.ExpireTimeSpan = TimeSpan.FromHours(auth.SessionHours);
+                options.SlidingExpiration = true;
+            });
+        return services;
+    }
+
+    public static IEndpointRouteBuilder MapDashboardAuthEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet(LoginPath, (HttpContext context, IAntiforgery antiforgery) =>
+        {
+            var returnUrl = LocalOrRoot(context.Request.Query["returnUrl"]);
+            if (context.User.Identity?.IsAuthenticated == true)
+                return Results.Redirect(returnUrl);
+            var tokens = antiforgery.GetAndStoreTokens(context);
+            return Results.Content(LoginPage(returnUrl, tokens.RequestToken ?? string.Empty), "text/html; charset=utf-8");
+        });
+
+        endpoints.MapPost("/account/login", async (HttpContext context, IAntiforgery antiforgery,
+            AdminCredentials credentials, IFormCollection form) =>
+        {
+            if (!await IsAntiforgeryValidAsync(context, antiforgery))
+                return TextBadRequest(AntiforgeryFailureMessage);
+            if (!credentials.Matches(form["username"], form["password"]))
+                return TextBadRequest(LoginFailureMessage);
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, credentials.Username)],
+                CookieAuthenticationDefaults.AuthenticationScheme);
+            await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+            return Results.Redirect(LocalOrRoot(form["returnUrl"]));
+        });
+
+        endpoints.MapPost("/account/logout", async (HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await IsAntiforgeryValidAsync(context, antiforgery))
+                return TextBadRequest(AntiforgeryFailureMessage);
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.Redirect(LoginPath);
+        });
+
+        return endpoints;
+    }
+
+    /// <summary>Rejects invalid Auth configuration before the app builds or binds a listener.</summary>
+    private static AuthOptions ValidateAuth(AuthOptions auth)
+    {
+        if (string.IsNullOrWhiteSpace(auth.Username))
+            throw new InvalidOperationException("Auth:Username must not be empty or whitespace.");
+        if (!string.IsNullOrWhiteSpace(auth.Password) && auth.Password.Length < AuthOptions.MinimumPasswordLength)
+            throw new InvalidOperationException(
+                $"Auth:Password must be at least {AuthOptions.MinimumPasswordLength} characters when configured; leave it empty to generate a random password for each run.");
+        if (auth.SessionHours < 1)
+            throw new InvalidOperationException("Auth:SessionHours must be at least 1.");
+        return auth;
+    }
+
+    private static IResult TextBadRequest(string message) =>
+        Results.Content(message, "text/plain; charset=utf-8", statusCode: StatusCodes.Status400BadRequest);
+
+    private static async Task<bool> IsAntiforgeryValidAsync(HttpContext context, IAntiforgery antiforgery)
+    {
+        try
+        {
+            await antiforgery.ValidateRequestAsync(context);
+            return true;
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Honors only local absolute paths so a login cannot be turned into an open redirect.</summary>
+    private static string LocalOrRoot(string? returnUrl) =>
+        returnUrl is { Length: > 0 } && returnUrl.StartsWith('/')
+        && !returnUrl.StartsWith("//", StringComparison.Ordinal) && !returnUrl.StartsWith("/\\", StringComparison.Ordinal)
+            ? returnUrl
+            : "/";
+
+    private static string LoginPage(string returnUrl, string token) => $$"""
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <title>Sign in · Wolai</title>
+            <style>
+                body { font-family: system-ui, sans-serif; margin: 3rem auto; max-width: 24rem; padding: 0 1rem; }
+                label { display: block; margin-top: 1rem; }
+                input[type=text], input[type=password] { display: block; box-sizing: border-box; width: 100%; margin-top: 0.25rem; padding: 0.4rem; }
+                button { margin-top: 1.25rem; padding: 0.4rem 1.5rem; }
+            </style>
+        </head>
+        <body>
+            <h1>Wolai sign in</h1>
+            <form method="post" action="/account/login">
+                <input type="hidden" name="returnUrl" value="{{WebUtility.HtmlEncode(returnUrl)}}" />
+                <input type="hidden" name="__RequestVerificationToken" value="{{token}}" />
+                <label>Username<input type="text" name="username" autocomplete="username" autofocus required /></label>
+                <label>Password<input type="password" name="password" autocomplete="current-password" required /></label>
+                <button type="submit">Sign in</button>
+            </form>
+        </body>
+        </html>
+        """;
+}
+
+/// <summary>Forces <see cref="AdminCredentials"/> construction at host startup so a generated password is logged once per run.</summary>
+internal sealed class AdminCredentialWarmup(IServiceProvider services) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Constructing AdminCredentials logs a generated password once per run; the instance itself is unused here.
+        _ = services.GetRequiredService<AdminCredentials>();
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
