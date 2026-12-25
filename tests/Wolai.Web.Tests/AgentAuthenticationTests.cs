@@ -97,7 +97,10 @@ public sealed class AgentAuthenticationTests
     }
 
     /// <summary>T002-TC15 (added, AC5): a request with the machine's valid bearer token reaches
-    /// the guarded route and the middleware exposes the validated agent id for the endpoint.</summary>
+    /// the guarded route and the middleware exposes the validated agent id for the endpoint. The
+    /// route is the real T003 commands endpoint, which answers with the contract's command array;
+    /// reaching it at all proves the middleware authenticated and propagated the agent id the
+    /// endpoint requires.</summary>
     [Fact]
     public async Task ProtectedAgentRouteAcceptsValidBearerToken()
     {
@@ -113,7 +116,7 @@ public sealed class AgentAuthenticationTests
         using var response = await host.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(machine.Id.ToString(), body.GetProperty("agentId").GetString());
+        Assert.Equal(JsonValueKind.Array, body.ValueKind);
     }
 
     private static async Task AssertUnauthorizedJsonAsync(HttpResponseMessage response)
@@ -173,6 +176,8 @@ public sealed class AgentAuthenticationTests
                 store.Register(builder.Services);
                 builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection("Agent"));
                 builder.Services.AddScoped<MachineAgentTokenService>();
+                builder.Services.AddSingleton(TimeProvider.System);
+                builder.Services.AddScoped<MachineAgentCommandService>();
                 builder.Services.AddDashboardAuthentication(builder.Configuration);
                 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
@@ -190,9 +195,8 @@ public sealed class AgentAuthenticationTests
                 app.UseMiddleware<AgentAuthenticationMiddleware>();
                 app.MapDashboardAuthEndpoints();
                 app.MapAgentPairEndpoint();
-                // The T003 endpoint shape: a bearer-guarded agent route guarded by the middleware.
-                app.MapGet("/agents/{agentId:guid}/commands", (HttpContext context) =>
-                    Results.Ok(new { agentId = context.Items[AgentAuthenticationMiddleware.AgentIdItemKey], commands = Array.Empty<string>() }));
+                // The real T003 command-channel routes, behind the same bearer-guarded middleware.
+                app.MapAgentCommandEndpoints();
                 app.MapStaticAssets("Wolai.Web.staticwebassets.endpoints.json");
                 app.MapRazorComponents<App>().AddInteractiveServerRenderMode().RequireAuthorization();
                 await app.StartAsync();

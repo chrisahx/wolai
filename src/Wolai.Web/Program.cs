@@ -38,6 +38,8 @@ builder.Services.AddScoped<IUnifiWakeService, UnifiWakeService>();
 builder.Services.AddScoped<MachineWakeService>();
 builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection("Agent"));
 builder.Services.AddScoped<MachineAgentTokenService>();
+builder.Services.AddScoped<MachineAgentCommandService>();
+builder.Services.AddScoped<MachinePowerService>();
 builder.Services.AddOptions<MachineHealthOptions>()
     .BindConfiguration("MachineHealth")
     .ValidateDataAnnotations()
@@ -113,6 +115,7 @@ app.MapReverseProxy(proxyPipeline =>
 });
 app.MapDashboardAuthEndpoints();
 app.MapAgentPairEndpoint();
+app.MapAgentCommandEndpoints();
 app.MapDefaultEndpoints();
 app.MapStaticAssets();
 // Default-deny: every Blazor page requires a dashboard session; /v1, health and static assets stay anonymous.

@@ -55,7 +55,9 @@ public sealed class AgentAuthenticationMiddleware(RequestDelegate next)
         return Guid.TryParse(first, out var agentId) ? agentId : null;
     }
 
-    private static string? ExtractBearerToken(string? authorization)
+    // Shared with the command-channel endpoints, which hand the presented token to the
+    // machine-scoped service for re-validation.
+    internal static string? ExtractBearerToken(string? authorization)
     {
         if (authorization is null) return null;
         return AuthenticationHeaderValue.TryParse(authorization, out var header)
