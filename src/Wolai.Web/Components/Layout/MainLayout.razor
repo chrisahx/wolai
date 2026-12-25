@@ -6,43 +6,29 @@
 @inject IAntiforgery Antiforgery
 @inject IHttpContextAccessor HttpContextAccessor
 
-<nav aria-label="Main navigation">
-    <NavLink href="/" Match="NavLinkMatch.All">Dashboard</NavLink>
-    <span> · </span>
-    <NavLink href="/credentials">Credentials</NavLink>
-    <span> · </span>
-    <NavLink href="/machines">Machines</NavLink>
-    <span> · </span>
-    <NavLink href="/proxy">Proxy</NavLink>
+<nav class="nav" aria-label="Main navigation">
+    <span class="nav-brand">Wolai</span>
+    <span class="nav-links">
+        <NavLink href="/" Match="NavLinkMatch.All">Dashboard</NavLink>
+        <NavLink href="/credentials">Credentials</NavLink>
+        <NavLink href="/machines">Machines</NavLink>
+        <NavLink href="/proxy">Proxy</NavLink>
+    </span>
     <span class="account">
         <span>@_username</span>
         <form method="post" action="/account/logout">
             <input type="hidden" name="__RequestVerificationToken" value="@_logoutToken" />
-            <button type="submit">Sign out</button>
+            <button type="submit" class="btn btn-secondary">Sign out</button>
         </form>
     </span>
 </nav>
 
-@Body
+<main class="page">
+    @Body
+</main>
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
-
-@code {
-    private string _username = "";
-    private string _logoutToken = "";
-
-    protected override async Task OnInitializedAsync()
-    {
-        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
-        _username = state.User.Identity?.Name ?? "";
-        // Issue the sign-out antiforgery token while the request is still rendering (static SSR);
-        // once the interactive circuit takes over, the token from this render stays in the page.
-        var context = HttpContextAccessor.HttpContext;
-        if (context is not null && !context.Response.HasStarted)
-            _logoutToken = Antiforgery.GetAndStoreTokens(context).RequestToken ?? "";
-    }
-}
