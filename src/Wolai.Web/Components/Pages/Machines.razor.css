@@ -1,0 +1,29 @@
+/*
+ * Machines page scoped styles (DEC-002): layout and nesting only — every color,
+ * radius and spacing value comes from css/theme.css tokens via var(...).
+ */
+
+/* Meta line under a machine name (IP · MAC): muted secondary text. */
+.machine-meta {
+    margin: 0 0 var(--space-2);
+    color: var(--color-text-muted);
+}
+
+/* Provider summary block inside a machine card: a raised nested surface. */
+.provider {
+    background: var(--color-surface-raised);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-3);
+}
+
+.provider h4 {
+    margin-top: 0;
+}
+
+/* Model and health-check lists: compact rows without default bullet indent. */
+.model-list {
+    margin: 0 0 var(--space-2);
+    padding-left: var(--space-4);
+}

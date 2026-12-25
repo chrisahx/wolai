@@ -1,0 +1,34 @@
+/*
+ * Proxy page scoped styles (DEC-002): layout and nesting only — every color,
+ * radius and spacing value comes from css/theme.css tokens via var(...).
+ */
+
+/* Backend selection row: a raised surface grouping the checkbox and its wake settings. */
+.backend {
+    background: var(--color-surface-raised);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: var(--space-3) var(--space-4);
+}
+
+.backend details {
+    margin: var(--space-3) 0 0;
+}
+
+/* Muted helper text inside the wake-settings disclosure. */
+.hint {
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+}
+
+/* Delete confirmation: a danger-bordered surface around the confirm/cancel buttons. */
+.delete-confirm {
+    border: 1px solid var(--color-danger);
+    border-radius: var(--radius-sm);
+    padding: var(--space-3) var(--space-4);
+    margin-top: var(--space-3);
+}
+
+.delete-confirm p {
+    margin-top: 0;
+}
