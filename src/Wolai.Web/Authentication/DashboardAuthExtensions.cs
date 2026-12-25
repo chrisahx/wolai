@@ -127,27 +127,37 @@ public static class DashboardAuthExtensions
 
     private static string LoginPage(string returnUrl, string token) => $$"""
         <!DOCTYPE html>
-        <html lang="en">
+        <html lang="en" style="color-scheme: dark;">
         <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0" />
             <title>Sign in · Wolai</title>
+            <link rel="stylesheet" href="/css/theme.css" />
+            <link rel="stylesheet" href="/css/base.css" />
             <style>
-                body { font-family: system-ui, sans-serif; margin: 3rem auto; max-width: 24rem; padding: 0 1rem; }
-                label { display: block; margin-top: 1rem; }
-                input[type=text], input[type=password] { display: block; box-sizing: border-box; width: 100%; margin-top: 0.25rem; padding: 0.4rem; }
-                button { margin-top: 1.25rem; padding: 0.4rem 1.5rem; }
+                /* Login-page layout only; every theme value comes from css/theme.css tokens (DEC-002). */
+                .login-page { max-width: 24rem; margin: 12vh auto; padding: 0 var(--space-4); }
+                .login-page h1 { margin: 0 0 var(--space-5); text-align: center; }
+                .login-page .btn { width: 100%; justify-content: center; }
             </style>
         </head>
         <body>
-            <h1>Wolai sign in</h1>
-            <form method="post" action="/account/login">
-                <input type="hidden" name="returnUrl" value="{{WebUtility.HtmlEncode(returnUrl)}}" />
-                <input type="hidden" name="__RequestVerificationToken" value="{{token}}" />
-                <label>Username<input type="text" name="username" autocomplete="username" autofocus required /></label>
-                <label>Password<input type="password" name="password" autocomplete="current-password" required /></label>
-                <button type="submit">Sign in</button>
-            </form>
+            <main class="login-page">
+                <h1>Wolai sign in</h1>
+                <form method="post" action="/account/login" class="card">
+                    <input type="hidden" name="returnUrl" value="{{WebUtility.HtmlEncode(returnUrl)}}" />
+                    <input type="hidden" name="__RequestVerificationToken" value="{{token}}" />
+                    <div class="field">
+                        <label for="login-username">Username</label>
+                        <input id="login-username" type="text" name="username" autocomplete="username" autofocus required />
+                    </div>
+                    <div class="field">
+                        <label for="login-password">Password</label>
+                        <input id="login-password" type="password" name="password" autocomplete="current-password" required />
+                    </div>
+                    <button type="submit" class="btn btn-primary">Sign in</button>
+                </form>
+            </main>
         </body>
         </html>
         """;
