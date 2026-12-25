@@ -38,6 +38,7 @@ public partial class Machines
         _machines = await db.Machines.AsNoTracking().OrderBy(x => x.Name).Select(m => new MachineDraft
         {
             Id = m.Id, Name = m.Name, Description = m.Description, IpAddress = m.IpAddress, MacAddress = m.MacAddress,
+            IdleTimeoutSeconds = m.IdleTimeoutSeconds,
             HasAgentToken = m.AgentToken != null,
             HealthChecks = m.HealthChecks.Select(c => new HealthCheck { Id = c.Id, Name = c.Name, Type = c.Type, Target = c.Target }).ToList(),
             Providers = m.Providers.Select(p => new ProviderDraft

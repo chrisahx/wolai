@@ -79,6 +79,8 @@ else if (!_loadFailed)
                     <div class="field"><label>Description <InputTextArea @bind-Value="_newMachine.Description" /></label></div>
                     <div class="field"><label>IP address <InputText @bind-Value="_newMachine.IpAddress" /></label></div>
                     <div class="field"><label>MAC address <InputText @bind-Value="_newMachine.MacAddress" /></label></div>
+                    <div class="field"><label>Idle timeout <InputNumber @bind-Value="_newMachine.IdleTimeoutSeconds" min="1" /></label></div>
+                    <p>Seconds idle before automatic power-off. Blank = never.</p>
                     <h3>Inference providers</h3>
                     @foreach (var provider in _newMachine.Providers)
                     {

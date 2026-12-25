@@ -61,6 +61,11 @@ builder.Services.AddHttpClient<ITargetWakeOperations, TargetWakeOperations>(clie
 builder.Services.AddSingleton<MachineActivityTracker>();
 builder.Services.AddSingleton<MachineHealthState>();
 builder.Services.AddHostedService<MachineHealthWorker>();
+builder.Services.AddOptions<IdlePowerOffOptions>()
+    .BindConfiguration("IdlePowerOff")
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddHostedService<IdleShutdownWorker>();
 #pragma warning disable EXTEXP0001 // Opt this polling client out of Aspire's default retries.
 // The background worker shares these checks across all dashboards, without retries or redirects.
 builder.Services.AddHttpClient<MachineHealthService>(client =>
