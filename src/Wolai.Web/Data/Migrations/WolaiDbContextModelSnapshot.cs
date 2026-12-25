@@ -110,14 +110,32 @@ namespace Wolai.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AgentPairingToken")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("AgentPairingTokenExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AgentToken")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("AgentTokenIssuedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Description")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<int?>("IdleTimeoutSeconds")
+                        .HasColumnType("integer");
 
                     b.Property<string>("IpAddress")
                         .IsRequired()
                         .HasMaxLength(45)
                         .HasColumnType("character varying(45)");
+
+                    b.Property<DateTime?>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("MacAddress")
                         .IsRequired()
@@ -132,6 +150,48 @@ namespace Wolai.Web.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Machines");
+                });
+
+            modelBuilder.Entity("Wolai.Web.Data.Models.MachineAgentCommand", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeliveredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("MachineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResultNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MachineId", "Status");
+
+                    b.ToTable("MachineAgentCommands");
                 });
 
             modelBuilder.Entity("Wolai.Web.Data.Models.Model", b =>
@@ -279,6 +339,17 @@ namespace Wolai.Web.Data.Migrations
                     b.Navigation("Machine");
                 });
 
+            modelBuilder.Entity("Wolai.Web.Data.Models.MachineAgentCommand", b =>
+                {
+                    b.HasOne("Wolai.Web.Data.Models.Machine", "Machine")
+                        .WithMany("AgentCommands")
+                        .HasForeignKey("MachineId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Machine");
+                });
+
             modelBuilder.Entity("Wolai.Web.Data.Models.Model", b =>
                 {
                     b.HasOne("Wolai.Web.Data.Models.InferenceProvider", "InferenceProvider")
@@ -316,6 +387,8 @@ namespace Wolai.Web.Data.Migrations
 
             modelBuilder.Entity("Wolai.Web.Data.Models.Machine", b =>
                 {
+                    b.Navigation("AgentCommands");
+
                     b.Navigation("HealthChecks");
 
                     b.Navigation("Providers");
