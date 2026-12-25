@@ -22,3 +22,16 @@
 .health-list small {
     color: var(--color-text-muted);
 }
+
+/* Power-off confirmation: a danger-bordered surface around the confirm/cancel buttons
+   (Proxy.razor .delete-confirm pattern, adapted for the dashboard cards in T004). */
+.poweroff-confirm {
+    border: 1px solid var(--color-danger);
+    border-radius: var(--radius-sm);
+    padding: var(--space-3) var(--space-4);
+    margin-top: var(--space-3);
+}
+
+.poweroff-confirm p {
+    margin-top: 0;
+}

@@ -400,6 +400,10 @@ public sealed partial class DashboardAuthTests
                 builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy(), ["live"]);
                 builder.Services.Configure<UnifiOptions>(options => options.Site = "default");
                 builder.Services.AddScoped<MachineWakeService>();
+                // Home injects MachinePowerService (T004); mirror the Program.cs registration chain.
+                builder.Services.AddScoped<MachineAgentTokenService>();
+                builder.Services.AddScoped<MachineAgentCommandService>();
+                builder.Services.AddScoped<MachinePowerService>();
                 builder.Services.AddSingleton<MachineActivityTracker>();
                 builder.Services.AddSingleton<MachineHealthState>();
                 builder.Services.Configure<MachineHealthOptions>(options => options.IntervalSeconds = 10);

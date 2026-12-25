@@ -2,8 +2,10 @@
 @using Microsoft.Extensions.Options
 @using Wolai.Web.Services
 @inject MachineWakeService MachineWake
+@inject MachinePowerService MachinePower
 @inject MachineHealthState HealthState
 @inject IOptions<MachineHealthOptions> HealthOptions
+@inject IOptions<AgentOptions> AgentOptions
 @inject TimeProvider Clock
 @implements IAsyncDisposable
 
@@ -36,9 +38,17 @@ else
 
     @foreach (var machine in _snapshot.Machines)
     {
+        var agentStatus = MachineAgentStatus.Derive(machine.LastSeenAt, Clock.GetUtcNow(), AgentOptions.Value);
         <section class="card" @key="machine.Id">
             <h2>@machine.Name</h2>
-            <p class="machine-meta">@machine.IpAddress · @machine.MacAddress</p>
+            <p class="machine-meta">
+                <span class="health-dot @MachineAgentStatus.DotClass(agentStatus)" title="@MachineAgentStatus.Tooltip" aria-hidden="true"></span>
+                @MachineAgentStatus.Label(agentStatus) · @machine.IpAddress · @machine.MacAddress
+                @if (machine.HasAgentToken)
+                {
+                    <span class="badge badge-success">agent token configured</span>
+                }
+            </p>
             @if (!string.IsNullOrWhiteSpace(machine.Description))
             {
                 <p>@machine.Description</p>
@@ -75,9 +85,27 @@ else
                     @onclick="() => WakeAsync(machine.Id)">
                 @(_wakingMachine == machine.Id ? "Sending…" : "Wake")
             </button>
+            <button type="button" class="btn btn-danger" disabled="@(_poweringOff is not null || _confirmingPowerOff == machine.Id)"
+                    @onclick="() => _confirmingPowerOff = machine.Id">
+                Power off
+            </button>
+            @if (_confirmingPowerOff == machine.Id)
+            {
+                <div class="poweroff-confirm">
+                    <p>Power off this machine? The agent will shut down when it picks up the command.</p>
+                    <button type="button" class="btn btn-danger" disabled="@(_poweringOff is not null)"
+                            @onclick="() => ConfirmPowerOffAsync(machine.Id)">Confirm power off</button>
+                    <button type="button" class="btn btn-secondary" disabled="@(_poweringOff is not null)"
+                            @onclick="() => _confirmingPowerOff = null">Cancel</button>
+                </div>
+            }
             @if (_wakeMessages.TryGetValue(machine.Id, out var message))
             {
                 <p role="status">@message</p>
+            }
+            @if (_powerOffMessages.TryGetValue(machine.Id, out var powerOffMessage))
+            {
+                <p role="@(powerOffMessage.IsError ? "alert" : "status")">@powerOffMessage.Text</p>
             }
         </section>
     }

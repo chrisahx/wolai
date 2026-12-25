@@ -8,8 +8,11 @@ public enum MachineHealthStatus { Unknown, Healthy, Unhealthy, Error }
 
 public sealed record MachineHealthCheck(Guid Id, string Name, HealthCheckType Type, string Target,
     Guid? ProviderId = null, Guid? Revision = null);
+/// <summary>Machine card projection. Secret-free by contract: the agent token is carried only as
+/// the HasAgentToken configured-state bool (T004-TC07/AC5).</summary>
 public sealed record MachineHealthMachine(Guid Id, string Name, string? Description,
-    string IpAddress, string MacAddress, ImmutableArray<MachineHealthCheck> HealthChecks);
+    string IpAddress, string MacAddress, ImmutableArray<MachineHealthCheck> HealthChecks,
+    DateTime? LastSeenAt = null, bool HasAgentToken = false);
 public sealed record MachineHealthResult(MachineHealthStatus Status, DateTimeOffset CheckedAt);
 public sealed record MachineHealthSnapshot(
     bool HasConfiguration,

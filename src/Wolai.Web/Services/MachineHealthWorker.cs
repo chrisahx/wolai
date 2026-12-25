@@ -51,7 +51,10 @@ public sealed class MachineHealthWorker(
                     .Concat(machine.Providers.Where(p => !string.IsNullOrEmpty(p.HealthCheckPath)).Select(p =>
                         new MachineHealthCheck(p.Id, p.Name, HealthCheckType.Http,
                             new Uri(p.BaseUri, p.HealthCheckPath).AbsoluteUri, p.Id, p.Revision)))
-                    .ToImmutableArray())).ToImmutableArray();
+                    .ToImmutableArray(),
+                // Agent card state (T004): heartbeat plus the token configured-state bool only —
+                // stored tokens never enter the dashboard projection.
+                machine.LastSeenAt, machine.AgentToken != null)).ToImmutableArray();
             var providers = machines.SelectMany(m => m.Providers).ToDictionary(p => p.Id);
             state.Reconcile(configuration, hasCredentials);
 
