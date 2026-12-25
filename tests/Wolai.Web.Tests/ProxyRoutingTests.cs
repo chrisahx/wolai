@@ -181,10 +181,14 @@ public sealed class ProxyRoutingTests
         private readonly WebApplication _proxy;
         public HttpClient Client { get; }
         public Guid ModelA { get; }
+        public Guid MachineId { get; }
         public ProxyConfiguration Configuration => _proxy.Services.GetRequiredService<ProxyConfiguration>();
-        private ProxyHost(TestDatabase store, WebApplication backend, WebApplication proxy, Guid modelA)
+        public MachineActivityTracker Tracker => _proxy.Services.GetRequiredService<MachineActivityTracker>();
+        // Test seam: the backend holds a "hold": true request until the test releases the gate.
+        public TaskCompletionSource Gate { get; }
+        private ProxyHost(TestDatabase store, WebApplication backend, WebApplication proxy, Guid modelA, Guid machineId, TaskCompletionSource gate)
         {
-            _store = store; _backend = backend; _proxy = proxy; ModelA = modelA;
+            _store = store; _backend = backend; _proxy = proxy; ModelA = modelA; MachineId = machineId; Gate = gate;
             Client = new HttpClient { BaseAddress = Address(proxy) };
         }
         private static WebApplicationBuilder Builder()
@@ -199,6 +203,7 @@ public sealed class ProxyRoutingTests
         public static async Task<ProxyHost> StartAsync(ITargetWakeOperations? operations = null, TimeProvider? clock = null)
         {
             var store = new TestDatabase();
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var backend = Builder().Build();
             backend.MapPost("/v1/{**path}", async context =>
             {
@@ -207,6 +212,8 @@ public sealed class ProxyRoutingTests
                     context.Response.StatusCode = 418; await context.Response.WriteAsync("backend-error"); return;
                 }
                 var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body);
+                if (body.TryGetProperty("hold", out var hold) && hold.GetBoolean())
+                    await gate.Task;
                 if (body.TryGetProperty("stream", out var stream) && stream.GetBoolean())
                 {
                     context.Response.ContentType = "text/event-stream";
@@ -241,10 +248,11 @@ public sealed class ProxyRoutingTests
             builder.Services.AddSingleton<ProxyConfiguration>();
             builder.Services.AddSingleton<IProxyConfigProvider>(s => s.GetRequiredService<ProxyConfiguration>());
             builder.Services.AddReverseProxy().AddProviderAuthentication();
+            builder.Services.AddSingleton(clock ?? TimeProvider.System);
+            builder.Services.AddSingleton<MachineActivityTracker>();
             if (operations is not null)
             {
                 builder.Services.AddSingleton(operations);
-                builder.Services.AddSingleton(clock ?? TimeProvider.System);
                 builder.Services.AddSingleton<TargetWakeCoordinator>();
             }
             var proxy = builder.Build();
@@ -254,7 +262,7 @@ public sealed class ProxyRoutingTests
                 p.UseMiddleware<ModelRoutingMiddleware>(); p.UseLoadBalancing(); p.UseMiddleware<BackendModelMiddleware>();
             });
             await proxy.StartAsync();
-            return new ProxyHost(store, backend, proxy, modelA.Id);
+            return new ProxyHost(store, backend, proxy, modelA.Id, machine.Id, gate);
         }
         public async Task UpdateAsync(Func<WolaiDbContext, Task> update, bool includeModels = false)
         {

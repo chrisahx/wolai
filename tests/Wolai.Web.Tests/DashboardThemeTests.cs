@@ -95,6 +95,7 @@ public sealed class DashboardThemeTests
                 builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy(), ["live"]);
                 builder.Services.Configure<UnifiOptions>(options => options.Site = "default");
                 builder.Services.AddScoped<MachineWakeService>();
+                builder.Services.AddSingleton<MachineActivityTracker>();
                 builder.Services.AddSingleton<MachineHealthState>();
                 builder.Services.Configure<MachineHealthOptions>(options => options.IntervalSeconds = 10);
                 builder.Services.AddSingleton(TimeProvider.System);

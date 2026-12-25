@@ -114,7 +114,7 @@ public sealed class ModelRoutingMiddleware(RequestDelegate next)
 }
 
 // Runs after YARP load balancing so the body always uses the selected backend's model.
-public sealed class BackendModelMiddleware(RequestDelegate next)
+public sealed class BackendModelMiddleware(RequestDelegate next, MachineActivityTracker activity)
 {
     public async Task InvokeAsync(HttpContext context)
     {
@@ -165,12 +165,16 @@ public sealed class BackendModelMiddleware(RequestDelegate next)
         request.Body = rewritten;
         request.Headers.Remove("Transfer-Encoding");
         request.ContentLength = rewritten.Length;
+        // Counting-only activity telemetry for the idle power-off worker; the machine is
+        // resolved here and Begin/End stay balanced, so proxy behavior is unchanged.
+        activity.Begin(target.MachineId);
         try
         {
             await next(context);
         }
         finally
         {
+            activity.End(target.MachineId);
             request.Body = originalBody;
             request.ContentLength = originalLength;
             if (originalTransferEncoding.Count > 0)

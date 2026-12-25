@@ -54,6 +54,7 @@ builder.Services.AddHttpClient<ITargetWakeOperations, TargetWakeOperations>(clie
     UseCookies = false
 }).RemoveAllResilienceHandlers();
 #pragma warning restore EXTEXP0001
+builder.Services.AddSingleton<MachineActivityTracker>();
 builder.Services.AddSingleton<MachineHealthState>();
 builder.Services.AddHostedService<MachineHealthWorker>();
 #pragma warning disable EXTEXP0001 // Opt this polling client out of Aspire's default retries.
