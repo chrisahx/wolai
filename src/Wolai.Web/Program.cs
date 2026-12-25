@@ -36,6 +36,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.Configure<UnifiOptions>(builder.Configuration.GetSection("Unifi"));
 builder.Services.AddScoped<IUnifiWakeService, UnifiWakeService>();
 builder.Services.AddScoped<MachineWakeService>();
+builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection("Agent"));
+builder.Services.AddScoped<MachineAgentTokenService>();
 builder.Services.AddOptions<MachineHealthOptions>()
     .BindConfiguration("MachineHealth")
     .ValidateDataAnnotations()
@@ -89,8 +91,10 @@ if (!app.Environment.IsDevelopment())
     // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
     app.UseHsts();
 }
-// Keep backend API errors intact instead of replacing them with a Blazor page.
-app.UseWhen(context => !context.Request.Path.StartsWithSegments("/v1"), branch =>
+// Keep backend API errors and the agent channel's JSON responses intact instead of replacing
+// them with a Blazor page (a re-executed /agents 401 would surface as a cookie-login redirect).
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/v1")
+    && !context.Request.Path.StartsWithSegments("/agents"), branch =>
 {
     branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 });
@@ -98,6 +102,8 @@ app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
+// Guard the /agents command channel with per-machine bearer tokens (JSON 401, never a login redirect).
+app.UseMiddleware<AgentAuthenticationMiddleware>();
 
 app.MapReverseProxy(proxyPipeline =>
 {
@@ -106,6 +112,7 @@ app.MapReverseProxy(proxyPipeline =>
     proxyPipeline.UseMiddleware<BackendModelMiddleware>();
 });
 app.MapDashboardAuthEndpoints();
+app.MapAgentPairEndpoint();
 app.MapDefaultEndpoints();
 app.MapStaticAssets();
 // Default-deny: every Blazor page requires a dashboard session; /v1, health and static assets stay anonymous.

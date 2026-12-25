@@ -33,6 +33,8 @@ public sealed class MachineDraft
     public string? Description { get; set; }
     public string IpAddress { get; set; } = "";
     public string MacAddress { get; set; } = "";
+    // Configured-state projection only; stored agent tokens never enter the draft.
+    public bool HasAgentToken { get; set; }
     public List<ProviderDraft> Providers { get; set; } = [];
     public List<HealthCheck> HealthChecks { get; set; } = [];
 
