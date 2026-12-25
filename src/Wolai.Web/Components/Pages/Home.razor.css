@@ -1,60 +1,24 @@
-form {
-    max-width: 28rem;
+/*
+ * Dashboard layout — tokens only (DEC-002). Cards, status messages, health dots and buttons
+ * come from css/base.css; this file adds component-specific layout only. The legacy light
+ * palette literals (and the form/field rules that never matched this component's markup)
+ * were removed in T002.
+ */
+
+.machine-meta {
+    color: var(--color-text-muted);
 }
 
-fieldset {
-    border: 0;
+.health-list {
+    list-style: none;
+    margin: 0 0 var(--space-3);
     padding: 0;
 }
 
-.field {
-    margin-bottom: 1rem;
+.health-list li {
+    margin-bottom: var(--space-2);
 }
 
-label {
-    display: block;
-    margin-bottom: .35rem;
-}
-
-.field ::deep input {
-    box-sizing: border-box;
-    width: 100%;
-    padding: .6rem;
-}
-
-button {
-    padding: .6rem 1.5rem;
-    cursor: pointer;
-}
-
-.error {
-    color: #b32121;
-}
-
-.success {
-    color: #187438;
-}
-
-.health-dot {
-    display: inline-block;
-    width: .8rem;
-    height: .8rem;
-    margin-right: .4rem;
-    border-radius: 50%;
-}
-
-.health-dot.healthy {
-    background-color: #187438;
-}
-
-.health-dot.unhealthy {
-    background-color: #b32121;
-}
-
-.health-dot.unknown {
-    background-color: #777;
-}
-
-small {
-    color: #666;
+.health-list small {
+    color: var(--color-text-muted);
 }
