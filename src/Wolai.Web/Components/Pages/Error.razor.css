@@ -1,0 +1,8 @@
+/*
+ * Error page scoped styles (DEC-002): tokens only — colors come from css/theme.css.
+ * The error heading reads as a danger state on the dark surface.
+ */
+
+.page-header h1 {
+    color: var(--color-danger);
+}

@@ -363,7 +363,7 @@ public sealed partial class DashboardAuthTests
         }
 
         public static async Task<AuthHost> StartAsync(string? password = null, string? username = null,
-            int? sessionHours = null, bool development = false)
+            int? sessionHours = null, bool development = false, string? contentRoot = null)
         {
             var store = new TestDatabase();
             var logs = new ConcurrentQueue<CapturedLog>();
@@ -372,6 +372,9 @@ public sealed partial class DashboardAuthTests
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
                 {
                     EnvironmentName = development ? Environments.Development : Environments.Production,
+                    // Optional so tests can serve the real wwwroot (static asset content); the
+                    // default keeps the historical behavior of using the process directory.
+                    ContentRootPath = contentRoot,
                 });
                 builder.Logging.ClearProviders();
                 builder.Logging.AddProvider(new CapturingLogProvider(logs));
