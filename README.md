@@ -169,6 +169,58 @@ The dashboard requires sign-in with a single admin account; see
 
 ## Deployment
 
+### Docker Compose (web + PostgreSQL)
+
+Install Docker Engine with the Compose plugin on the server. Copy
+[`compose.yaml`](compose.yaml) and [`.env.example`](.env.example) into the same
+directory (or clone this repository), then run:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+# Edit .env: set POSTGRES_PASSWORD and AUTH_PASSWORD to separate strong passwords.
+# Generate each one with: openssl rand -hex 32
+
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs -f web
+```
+
+Sign in at `http://localhost:8080` with `admin` and your `AUTH_PASSWORD`.
+For a remote server, use an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 user@server`)
+or configure an HTTPS reverse proxy. The web port binds to server loopback by
+default; change `WEB_BIND_ADDRESS` and `WEB_PORT` in `.env` if needed. PostgreSQL
+has no published host port. **Do not expose this service directly to the internet:**
+the `/v1` proxy API is anonymous; restrict access at your firewall/reverse proxy.
+
+The app waits for PostgreSQL to be healthy and applies database migrations on
+startup. Named volumes preserve PostgreSQL data and the Data Protection key ring
+across container replacements. The key volume uses the existing image's writable
+`/app/.keys` directory, so the web process runs as its normal non-root user.
+Back up **both volumes**; losing the keys makes saved credentials unreadable.
+`docker compose down` preserves them; **`docker compose down -v` deletes them**.
+Changing `POSTGRES_PASSWORD` after initialization does not change the existing
+database role's password; rotate it in PostgreSQL as well.
+
+For upgrades, back up first, set `WOLAI_WEB_IMAGE` to the desired release tag or
+digest in `.env`, then run `docker compose pull && docker compose up -d`.
+`latest` tracks `main`; startup migrations may make downgrades incompatible.
+To build the checked-out source instead of pulling the published web image:
+
+```sh
+docker build -f src/Wolai.Web/Dockerfile -t wolai-web:local .
+WOLAI_WEB_IMAGE=wolai-web:local docker compose up -d --pull never
+```
+
+TLS termination must support WebSockets for Blazor. Note that Docker bridge
+traffic is not a loopback peer: the app's current loopback-only forwarded-header
+trust does **not** automatically trust a host or container reverse proxy. Configure
+an explicitly trusted proxy before relying on forwarded HTTPS headers and Secure
+cookies; do not enable blanket trust of arbitrary forwarded headers.
+
+### Container configuration
+
 The web image is published to `ghcr.io/chrisahx/wolai-web` on `main` and `v*` tags.
 It listens on port 8080; set `ConnectionStrings__wolai` for PostgreSQL and
 `DataProtection__KeyRingPath` to a persistent mounted volume writable by the app. Preserve

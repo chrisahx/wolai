@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: wolai
+      POSTGRES_USER: wolai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wolai -d wolai"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  web:
+    image: ${WOLAI_WEB_IMAGE:-ghcr.io/chrisahx/wolai-web:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__wolai: 'Host=postgres;Port=5432;Database=wolai;Username=wolai;Password="${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"'
+      DataProtection__KeyRingPath: /app/.keys
+      Auth__Username: ${AUTH_USERNAME:-admin}
+      Auth__Password: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in .env (at least 8 characters)}
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    volumes:
+      - data-protection-keys:/app/.keys
+
+volumes:
+  postgres-data:
+  data-protection-keys:
