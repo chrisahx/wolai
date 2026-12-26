@@ -382,6 +382,20 @@ Run the page and service tests with:
 dotnet test tests/Wolai.Web.Tests/Wolai.Web.Tests.csproj
 ```
 
+Verify the production container packaging with Docker, Bash and curl:
+
+```sh
+docker build -t wolai-web:smoke -f src/Wolai.Web/Dockerfile .
+bash tests/deployment-smoke.sh wolai-web:smoke
+```
+
+The smoke test starts disposable web/PostgreSQL containers, checks the login page,
+Blazor bootstrap JavaScript and theme CSS over HTTP, then removes its containers
+and network. It does not use a production database. The Docker restore step must
+see the Razor sources; restoring only the project files can omit Blazor framework
+assets from the published image, leaving pages stuck on loading with a 404 for
+`/_framework/blazor.web.js`.
+
 Tests default to isolated SQLite databases. To exercise the PostgreSQL migrations
 and constraints too, set `WOLAI_TEST_POSTGRES` to a local PostgreSQL connection
 string whose account can create databases, then run the same command. Each test
