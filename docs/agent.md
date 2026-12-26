@@ -24,6 +24,29 @@ covers installation, pairing, configuration, security and operations; the dashbo
 Requirements: a linux-x64 host with `systemd`, and a wolai server reachable over HTTPS. The
 published binary is self-contained — no .NET runtime is needed on the machine.
 
+### Dashboard one-liner
+
+On `/machines`, generate a pairing token and copy the displayed Linux install command to the
+agent host. It runs [`deploy/install-agent.sh`](../deploy/install-agent.sh) with `sudo`, installs
+and starts the agent, and pairs it with the current server. This requires the script to be on
+`main` (after this feature merges) and a published release (the first `v*` tag after merge).
+
+The command exposes the short-lived token in shell history and briefly in the process list.
+Clear the relevant shell history, or use the environment-token alternative below: enter the
+one-time token at the prompt, then run the installer without `--token`.
+
+```sh
+read -r -s -p 'Pairing token: ' WOLAI_PAIRING_TOKEN; echo
+export WOLAI_PAIRING_TOKEN
+curl -fsSL https://raw.githubusercontent.com/chrisahx/wolai/main/deploy/install-agent.sh | sudo WOLAI_PAIRING_TOKEN="$WOLAI_PAIRING_TOKEN" bash -s -- --server https://YOUR-WOLAI-HOST
+unset WOLAI_PAIRING_TOKEN
+```
+
+The installer removes the pairing token from its environment file after successful pairing;
+if pairing times out, follow its warning and remove the token after pairing succeeds.
+
+### Manual install (reference and fallback)
+
 1. Publish the single-file binary from the wolai repository:
 
    ```sh

@@ -1,0 +1,9 @@
+**/bin
+**/obj
+**/.git
+**/.keys
+**/node_modules
+.factory
+docs
+tests
+deploy
