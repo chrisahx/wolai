@@ -18,6 +18,8 @@ public partial class Home
     private MachineHealthState.Subscription? _subscription;
     private Task? _watchTask;
     private Task? _ageTask;
+    private readonly List<Task> _wakeExpiryTasks = [];
+    private WakeProgress _wakeProgress = null!;
     private bool _disposed;
     private Guid? _wakingMachine;
 
@@ -25,6 +27,8 @@ public partial class Home
     // enqueue in flight (mirrors the _wakingMachine guard; D007 idempotent enqueue is the backstop).
     private Guid? _confirmingPowerOff;
     private Guid? _poweringOff;
+
+    protected override void OnInitialized() => _wakeProgress = new WakeProgress(Clock);
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -48,6 +52,7 @@ public partial class Home
                 {
                     if (_disposed) return;
                     _snapshot = snapshot;
+                    _wakeProgress.Evaluate(_snapshot, HealthOptions.Value.StaleAfterSeconds);
                     StateHasChanged();
                 });
             }
@@ -88,7 +93,7 @@ public partial class Home
 
     private async Task WakeAsync(Guid machineId)
     {
-        if (_wakingMachine is not null || !_snapshot.HasCredentials)
+        if (_wakingMachine is not null || !_snapshot.HasCredentials || _wakeProgress.IsActive(machineId))
             return;
 
         _wakingMachine = machineId;
@@ -96,6 +101,10 @@ public partial class Home
         try
         {
             await MachineWake.WakeAsync(machineId, _cancellation.Token);
+            if (_disposed) return;
+            _wakeProgress.Start(machineId);
+            _wakeExpiryTasks.RemoveAll(task => task.IsCompleted);
+            _wakeExpiryTasks.Add(ExpireWakeAsync(_cancellation.Token));
             _wakeMessages[machineId] = "Wake request accepted by UniFi. This does not confirm the machine is awake.";
         }
         catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
@@ -113,6 +122,23 @@ public partial class Home
         finally
         {
             _wakingMachine = null;
+        }
+    }
+
+    private async Task ExpireWakeAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(300), Clock, token);
+            await InvokeAsync(() =>
+            {
+                if (_disposed) return;
+                _wakeProgress.Evaluate(_snapshot, HealthOptions.Value.StaleAfterSeconds);
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
         }
     }
 
@@ -153,6 +179,7 @@ public partial class Home
             await _watchTask;
         if (_ageTask is not null)
             await _ageTask;
+        await Task.WhenAll(_wakeExpiryTasks);
         _cancellation.Dispose();
     }
 }

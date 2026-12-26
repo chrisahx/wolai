@@ -81,9 +81,16 @@ else
                 </ul>
                 }
             }
-            <button type="button" class="btn btn-primary" disabled="@(!_snapshot.HasCredentials || _wakingMachine is not null)"
+            <button type="button" class="btn btn-primary" disabled="@(!_snapshot.HasCredentials || _wakingMachine is not null || _wakeProgress.IsActive(machine.Id))"
                     @onclick="() => WakeAsync(machine.Id)">
-                @(_wakingMachine == machine.Id ? "Sending…" : "Wake")
+                @if (_wakeProgress.IsActive(machine.Id))
+                {
+                    <span class="wake-spinner" aria-hidden="true"></span><span>Waking…</span>
+                }
+                else
+                {
+                    @(_wakingMachine == machine.Id ? "Sending…" : "Wake")
+                }
             </button>
             <button type="button" class="btn btn-danger" disabled="@(_poweringOff is not null || _confirmingPowerOff == machine.Id)"
                     @onclick="() => _confirmingPowerOff = machine.Id">
