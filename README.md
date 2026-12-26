@@ -167,6 +167,19 @@ trusted gateway certificate.
 The dashboard requires sign-in with a single admin account; see
 [Dashboard authentication](#dashboard-authentication) below.
 
+## Deployment
+
+The web image is published to `ghcr.io/chrisahx/wolai-web` on `main` and `v*` tags.
+It listens on port 8080; set `ConnectionStrings__wolai` for PostgreSQL and
+`DataProtection__KeyRingPath` to a persistent mounted volume writable by the app. Preserve
+that key ring across replacements or stored credentials become unreadable. Terminate TLS at
+a trusted front proxy; forwarded headers are trusted only from loopback peers.
+
+Agent releases are published on `v*` tags with linux-x64 binary and SHA-256 assets. After the
+installer reaches `main` and a release is published, generate a pairing token on `/machines`
+and copy the dashboard one-liner, or use [`deploy/install-agent.sh`](deploy/install-agent.sh).
+See the [agent guide](docs/agent.md) for prerequisites, token security and manual installation.
+
 ## Power off machines
 
 Each machine that should be powered off runs a small **wolai agent** (a single-file service;

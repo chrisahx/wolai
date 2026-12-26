@@ -1,6 +1,8 @@
 @page "/machines"
 @using Wolai.Web.Data.Models
+@using Wolai.Web.Services
 @inject IServiceScopeFactory ScopeFactory
+@inject NavigationManager Navigation
 
 <PageTitle>Machines</PageTitle>
 <header class="page-header">
@@ -53,6 +55,7 @@ else if (!_loadFailed)
                     Pairing token (shown once): <code>@_pairingToken</code>
                     <button type="button" class="btn btn-secondary" @onclick="DismissPairingToken">Dismiss</button>
                 </p>
+                <p>Install and pair on Linux: <code>@AgentInstallCommand.Build(Navigation.BaseUri, _pairingToken)</code></p>
             }
             <p>
                 <button type="button" class="btn btn-secondary" disabled="@_agentBusy" @onclick="() => GeneratePairingTokenAsync(machine)">Generate pairing token</button>
