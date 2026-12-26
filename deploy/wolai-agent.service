@@ -1,0 +1,44 @@
+# Wolai machine agent — poll-based power-off command channel (issue #3).
+#
+# This unit is a documentation sample; it is NOT installed by the build. Install steps:
+#   1. Create the service user:
+#        sudo useradd --system --shell /usr/sbin/nologin wolai-agent
+#   2. Install the single-file binary and its config:
+#        sudo mkdir -p /opt/wolai-agent /etc/wolai-agent
+#        sudo install -m 0755 wolai-agent /opt/wolai-agent/wolai-agent
+#        sudo install -m 0644 appsettings.json /opt/wolai-agent/appsettings.json
+#   3. Provide the server URL and the one-time pairing token via the environment file
+#      (never in world-readable config):
+#        printf 'Agent__ServerUrl=https://wolai.example\nAgent__PairingToken=<paste-once-token>\n' \
+#          | sudo tee /etc/wolai-agent/agent.env > /dev/null
+#        sudo chmod 600 /etc/wolai-agent/agent.env
+#      After the first successful pair the agent persists its own token file under
+#      /var/lib/wolai-agent (0600); remove Agent__PairingToken from the env file afterwards.
+#   4. Install the sudoers snippet (grants ONLY `sudo -n systemctl poweroff`):
+#        sudo install -m 0440 wolai-agent-sudoers /etc/sudoers.d/wolai-agent
+#        sudo visudo -cf /etc/sudoers.d/wolai-agent
+#   5. Enable and start the service:
+#        sudo systemctl daemon-reload
+#        sudo systemctl enable --now wolai-agent
+[Unit]
+Description=Wolai machine agent (poll-based power-off channel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wolai-agent
+WorkingDirectory=/opt/wolai-agent
+# Configuration: /opt/wolai-agent/appsettings.json plus environment overrides
+# (Agent__ServerUrl, Agent__PairingToken, ...). SIGTERM shuts the loop down gracefully;
+# a rejected (revoked) agent token exits non-zero instead of crash-looping — an
+# administrator must generate a new pairing token.
+EnvironmentFile=-/etc/wolai-agent/agent.env
+Environment=Agent__TokenFilePath=/var/lib/wolai-agent/agent-token.json
+StateDirectory=wolai-agent
+ExecStart=/opt/wolai-agent/wolai-agent
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -33,6 +33,10 @@ public sealed class MachineDraft
     public string? Description { get; set; }
     public string IpAddress { get; set; } = "";
     public string MacAddress { get; set; } = "";
+    // Null disables idle power-off for the machine; the entity's Range validation rejects non-positive values.
+    public int? IdleTimeoutSeconds { get; set; }
+    // Configured-state projection only; stored agent tokens never enter the draft.
+    public bool HasAgentToken { get; set; }
     public List<ProviderDraft> Providers { get; set; } = [];
     public List<HealthCheck> HealthChecks { get; set; } = [];
 
@@ -40,6 +44,7 @@ public sealed class MachineDraft
     {
         machine.Name = Name; machine.Description = Description;
         machine.IpAddress = IpAddress; machine.MacAddress = MacAddress;
+        machine.IdleTimeoutSeconds = IdleTimeoutSeconds;
         Validator.ValidateObject(machine, new ValidationContext(machine), true);
         foreach (var removed in machine.Providers.Where(p => Providers.All(d => d.Id != p.Id)).ToList())
         {

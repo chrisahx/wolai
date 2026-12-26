@@ -16,6 +16,7 @@ public class WolaiDbContext(
     public DbSet<InferenceProvider> InferenceProviders => Set<InferenceProvider>();
     public DbSet<VirtualModel> VirtualModels => Set<VirtualModel>();
     public DbSet<HealthCheck> HealthChecks => Set<HealthCheck>();
+    public DbSet<MachineAgentCommand> MachineAgentCommands => Set<MachineAgentCommand>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -48,6 +49,16 @@ public class WolaiDbContext(
                 value => tokenProtector.Protect(value!), value => tokenProtector.Unprotect(value!)));
         });
 
+        var agentTokenProtector = dataProtectionProvider.CreateProtector("Wolai.Machine.AgentToken.v1");
+        var pairingTokenProtector = dataProtectionProvider.CreateProtector("Wolai.Machine.AgentPairingToken.v1");
+        modelBuilder.Entity<Machine>(entity =>
+        {
+            entity.Property(x => x.AgentToken).HasConversion(new ValueConverter<string?, string?>(
+                value => agentTokenProtector.Protect(value!), value => agentTokenProtector.Unprotect(value!)));
+            entity.Property(x => x.AgentPairingToken).HasConversion(new ValueConverter<string?, string?>(
+                value => pairingTokenProtector.Protect(value!), value => pairingTokenProtector.Unprotect(value!)));
+        });
+
         modelBuilder.Entity<Model>(entity =>
         {
             entity.HasOne(x => x.InferenceProvider).WithMany(x => x.Models)
@@ -74,6 +85,17 @@ public class WolaiDbContext(
             entity.Property(x => x.Type).HasConversion<string>().HasMaxLength(10);
             entity.HasOne(x => x.Machine)
                 .WithMany(x => x.HealthChecks)
+                .HasForeignKey(x => x.MachineId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MachineAgentCommand>(entity =>
+        {
+            entity.Property(x => x.Type).HasConversion<string>().HasMaxLength(10);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(10);
+            entity.HasIndex(x => new { x.MachineId, x.Status });
+            entity.HasOne(x => x.Machine)
+                .WithMany(x => x.AgentCommands)
                 .HasForeignKey(x => x.MachineId)
                 .OnDelete(DeleteBehavior.Cascade);
         });

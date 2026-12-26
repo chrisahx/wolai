@@ -5,8 +5,11 @@ wake on lan + llm proxy + and both combined
 
 ![Wolai architecture: clients send LLM requests through Caddy to the LLM proxy, which wakes backend machines using Wake-on-LAN.](docs/images/wolai-architecture.png)
 
-The diagram illustrates the intended architecture; the power-off agents shown are
-not currently implemented.
+The diagram illustrates the intended architecture. The power-off agents are now
+implemented, but they never listen for inbound requests: the agents' "listen to power
+off requests" arrows are outbound HTTPS polls from each machine to the wolai server, so no
+inbound port is opened on a machine. See [Power off machines](#power-off-machines) and the
+[agent deployment guide](docs/agent.md).
 
 ## Wake a device through UniFi
 
@@ -164,6 +167,42 @@ trusted gateway certificate.
 The dashboard requires sign-in with a single admin account; see
 [Dashboard authentication](#dashboard-authentication) below.
 
+## Power off machines
+
+Each machine that should be powered off runs a small **wolai agent** (a single-file service;
+see the [agent deployment guide](docs/agent.md)). The agent polls the server over outbound
+HTTPS and executes power-off commands with a narrowly scoped sudo rule, so no inbound port is
+opened on the machine and the server needs no route to it.
+
+- **Manual power off.** Each dashboard machine card has a **Power off** button next to Wake,
+  with an inline confirmation. Confirming enqueues a `poweroff` command with a TTL
+  (default 300 seconds) and returns immediately; the agent shuts the machine down when it
+  picks the command up on its next poll. While a command is pending or delivered, further
+  enqueues (including from the idle worker) are deduplicated to the same command. If the
+  agent never polls before the TTL passes, the command expires and is never executed.
+  Manual power off is unconditional: it does not check machine health or in-flight requests.
+- **Agent indicator.** Each machine card shows an agent status dot derived from a heartbeat:
+  the agent's every successful poll (even with an empty queue) updates a persisted
+  `LastSeenAt`, and the agent is considered **offline** once the last poll is older than 3
+  missed polls (3 × 10s ≈ 30 seconds; never-seen agents show as unknown). This reflects agent
+  liveness only — it is a separate signal from the machine's LLM health checks and says
+  nothing about whether the machine is serving correctly.
+- **Automatic idle power off.** On `/machines`, each machine has an optional **Idle timeout**
+  field: seconds of inactivity before automatic power-off. **Blank means never**; there is no
+  global default. When set, a background worker (every 10 seconds) enqueues the same TTL'd
+  power-off command only when all gates pass: a recorded idle baseline exists and has been
+  idle beyond the threshold (any new routed request resets the timer; a machine with no
+  recorded request activity has no baseline and is never eligible), zero in-flight proxied
+  requests, no pending wake-on-request wait, and a healthy probe set — a machine with no
+  health checks configured counts as healthy, as does one not yet present in the health
+  snapshot (it will be checked on the next monitoring cycle). The idle baseline is measured
+  in memory and resets when wolai restarts. The agent's heartbeat does not gate eligibility;
+  an offline machine's command simply expires.
+
+Not implemented (and not planned by this feature): no drain gate beyond the in-flight check,
+no power-off history or auditing UI, no agent-reported health (the agent reports only command
+results), and no WebSocket or other push channel — delivery is poll-based only.
+
 ## Dashboard authentication
 
 The Blazor dashboard is protected by cookie authentication with a single admin
@@ -223,7 +262,10 @@ EF Core stores these models in PostgreSQL through `WolaiDbContext`:
 
 - `UnifiCredentials`: name, optional description, encrypted username/password,
   and gateway IP. Independent of machines.
-- `Machine`: name, optional description, IP, MAC, and collections of providers and health checks.
+- `Machine`: name, optional description, IP, MAC, collections of providers and health checks,
+  encrypted agent token and one-time pairing token (shown once in the dashboard, expired or
+  consumed), last agent heartbeat (`LastSeenAt`), and an optional idle power-off threshold
+  (null means idle power-off is disabled).
 - `InferenceProvider`: machine ID, required name and software type (up to 200
   characters each), HTTP/HTTPS scheme, port, authentication type, encrypted optional
   bearer token, optional health-check path, authentication toggle for health checks,
@@ -238,6 +280,11 @@ EF Core stores these models in PostgreSQL through `WolaiDbContext`:
 - `HealthCheck`: machine ID, name, type (`Ping` or `Http`), and target.
   Ping targets are IP addresses; HTTP targets are full HTTP/HTTPS URLs including
   any port and path. Deleting a machine also deletes its health checks.
+- `MachineAgentCommand`: machine ID, type (only `Poweroff` today), status (`Pending`,
+  `Delivered`, `Completed` or `Expired`), created/delivered/completed timestamps, expiry, and
+  an optional result note (stored truncated to 500 characters). Commands are idempotent per
+  machine — at most one pending/delivered power-off at a time — and expire via a lazy TTL
+  sweep on poll/ack. Deleting a machine cascades to its commands.
 
 All IDs are GUIDs generated when entities are created. Normal EF Core
 `SaveChanges` calls validate required fields and addresses. The initial migration

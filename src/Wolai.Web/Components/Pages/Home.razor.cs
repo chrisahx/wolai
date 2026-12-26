@@ -12,6 +12,7 @@ public partial class Home
 {
     private readonly CancellationTokenSource _cancellation = new();
     private readonly Dictionary<Guid, string> _wakeMessages = new();
+    private readonly Dictionary<Guid, PowerOffMessage> _powerOffMessages = new();
     private MachineHealthSnapshot _snapshot = new(false, false, false, [],
         System.Collections.Immutable.ImmutableDictionary<Guid, MachineHealthResult>.Empty);
     private MachineHealthState.Subscription? _subscription;
@@ -19,6 +20,11 @@ public partial class Home
     private Task? _ageTask;
     private bool _disposed;
     private Guid? _wakingMachine;
+
+    // Power-off flow (T004): the machine whose inline confirmation is open and the machine with an
+    // enqueue in flight (mirrors the _wakingMachine guard; D007 idempotent enqueue is the backstop).
+    private Guid? _confirmingPowerOff;
+    private Guid? _poweringOff;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -107,6 +113,34 @@ public partial class Home
         finally
         {
             _wakingMachine = null;
+        }
+    }
+
+    private async Task ConfirmPowerOffAsync(Guid machineId)
+    {
+        if (_poweringOff is not null)
+            return;
+
+        _poweringOff = machineId;
+        _powerOffMessages.Remove(machineId);
+        try
+        {
+            var command = await MachinePower.PowerOffAsync(machineId, _cancellation.Token);
+            _powerOffMessages[machineId] = PowerOffMessages.ForEnqueuedCommand(command, Clock.GetUtcNow());
+            _confirmingPowerOff = null;
+        }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        {
+            // Component disposed mid-request; nothing left to message.
+        }
+        catch (Exception ex)
+        {
+            // Fixed message only — exception details never reach the page (PowerOffMessages contract).
+            _powerOffMessages[machineId] = PowerOffMessages.ForFailure(ex);
+        }
+        finally
+        {
+            _poweringOff = null;
         }
     }
 

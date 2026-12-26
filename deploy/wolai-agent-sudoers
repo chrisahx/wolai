@@ -1,0 +1,9 @@
+# Wolai agent power-off privilege — scoped to exactly one command (issue #3).
+#
+# Documentation sample; NOT installed by the build. Install as:
+#   sudo install -m 0440 wolai-agent-sudoers /etc/sudoers.d/wolai-agent
+#   sudo visudo -cf /etc/sudoers.d/wolai-agent
+#
+# The agent invokes exactly: sudo -n systemctl poweroff
+# (non-interactive, argument array, no shell). Do not broaden this file.
+wolai-agent ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff

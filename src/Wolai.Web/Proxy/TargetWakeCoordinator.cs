@@ -130,6 +130,17 @@ public sealed class TargetWakeCoordinator : IDisposable
         }
     }
 
+    // Idle power-off gate (T006): true while this machine has a registered wake waiter or an
+    // in-flight wake request. Read-only query over the existing per-machine state; never mutates it.
+    public bool HasPendingWake(Guid machineId)
+    {
+        lock (_gate)
+        {
+            return _machines.TryGetValue(machineId, out var state) &&
+                (state.WakeTask is { IsCompleted: false } || state.Cooldowns.Count > 0);
+        }
+    }
+
     private async Task RunAsync(WakeTarget target, CancellationToken cancellationToken)
     {
         // Do not execute operations while the registration lock is held.

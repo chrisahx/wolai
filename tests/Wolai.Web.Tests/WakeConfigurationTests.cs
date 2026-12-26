@@ -139,7 +139,15 @@ public sealed class WakeConfigurationTests
         var model = new Model { Name = "backend" };
         provider.Models.Add(model);
         var vm = new VirtualModel { Name = "existing" };
-        db.Machines.Add(machine); db.VirtualModels.Add(vm);
+        // The Machines schema at this migration point predates later additive columns, so
+        // the legacy row is inserted directly; Attach then tracks it without re-inserting.
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"INSERT INTO \"Machines\" (\"Id\", \"Name\", \"Description\", \"IpAddress\", \"MacAddress\") VALUES ({machine.Id}, {machine.Name}, {machine.Description}, {machine.IpAddress}, {machine.MacAddress})");
+        db.Machines.Attach(machine);
+        provider.MachineId = machine.Id;
+        db.InferenceProviders.Add(provider);
+        db.Models.Add(model);
+        db.VirtualModels.Add(vm);
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO \"VirtualModelTarget\" (\"VirtualModelId\", \"ModelId\") VALUES ({vm.Id}, {model.Id})");
         await migrator.MigrateAsync();

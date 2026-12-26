@@ -36,6 +36,31 @@ else if (!_loadFailed)
             }
             <h3>Machine health checks</h3>
             <ul class="model-list">@foreach (var check in machine.HealthChecks) { <li>@check.Name — @check.Type: @check.Target</li> }</ul>
+            <h3>Agent</h3>
+            <p>
+                @if (machine.HasAgentToken)
+                {
+                    <span class="badge badge-success">agent token configured</span>
+                }
+                else
+                {
+                    <span>No agent paired</span>
+                }
+            </p>
+            @if (_pairingToken is not null && _pairingTokenMachineId == machine.Id)
+            {
+                <p role="status" class="status-message">
+                    Pairing token (shown once): <code>@_pairingToken</code>
+                    <button type="button" class="btn btn-secondary" @onclick="DismissPairingToken">Dismiss</button>
+                </p>
+            }
+            <p>
+                <button type="button" class="btn btn-secondary" disabled="@_agentBusy" @onclick="() => GeneratePairingTokenAsync(machine)">Generate pairing token</button>
+                @if (machine.HasAgentToken)
+                {
+                    <button type="button" class="btn btn-danger" disabled="@_agentBusy" @onclick="() => RevokeAgentAsync(machine)">Revoke agent</button>
+                }
+            </p>
         </section>
     }
     @if (!_showForm)
@@ -54,6 +79,8 @@ else if (!_loadFailed)
                     <div class="field"><label>Description <InputTextArea @bind-Value="_newMachine.Description" /></label></div>
                     <div class="field"><label>IP address <InputText @bind-Value="_newMachine.IpAddress" /></label></div>
                     <div class="field"><label>MAC address <InputText @bind-Value="_newMachine.MacAddress" /></label></div>
+                    <div class="field"><label>Idle timeout <InputNumber @bind-Value="_newMachine.IdleTimeoutSeconds" min="1" /></label></div>
+                    <p>Seconds idle before automatic power-off. Blank = never.</p>
                     <h3>Inference providers</h3>
                     @foreach (var provider in _newMachine.Providers)
                     {
